@@ -11,7 +11,7 @@
 - `npm ci` deterministic install; lockfile committed. Node `>=22.18.0` (built on v24.16.0).
 - `npm run typecheck` — passes.
 - `npm run lint` — passes (0 errors; 9 pre-existing non-blocking warnings).
-- `npm test` — 11 tests pass (incl. fail-closed publishing proofs).
+- `npm test` — 10 tests pass (incl. fail-closed publishing proofs).
 - `npm run build` — production build passes; all routes compile.
 - `npm run db:migrate` — applies `0001_init`; idempotent re-run is a no-op; checksum integrity enforced.
 - `npm run db:setup` — migrate + seed; seed idempotent (owner + 3 workspaces: mitterbergerlab, sixfoldos, thinkingos).

@@ -50,7 +50,7 @@ A compact (~1,300 LoC), clean, security-conscious Next.js 16 / React 19 / `pg` s
 | `npm ci` / `npm install` | ran | pass — 365 pkgs, lockfile written, 0 vulnerabilities |
 | `npm run typecheck` | ran | pass |
 | `npm run lint` | ran | pass — 0 errors, 9 pre-existing warnings |
-| `npm test` (×3) | ran | pass — 11 tests, stable |
+| `npm test` (×3) | ran | pass — 10 tests, stable |
 | `npm run build` | ran | pass — all routes compiled |
 | `npm run db:migrate` (+ re-run) | ran (temp Postgres 17) | pass — applied `0001_init`; re-run no-op |
 | `npm run db:setup` (+ re-run) | ran | pass — owner + 3 workspaces; idempotent |

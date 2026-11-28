@@ -2,11 +2,23 @@
 
 > Read this + `MASTER-PLAN.md` before making changes. Keep confirmed facts separate from assumptions.
 
-- **Current phase:** 05 — Provider Authorization (**done**, verified; live provider traffic UNVERIFIED by design)
+- **Current phase:** 06 — Media Infrastructure (**in progress**; Stage A processing foundation mostly landed)
 - **Last completed phase:** 05 — Provider Authorization
-- **Working branch:** `phase-05-provider-authorization`
+- **Working branch:** `phase-06-media-infrastructure`
 - **Date:** 2026-11-28
-- **Next task:** Phase 06 — Media Infrastructure (see handover at the bottom)
+- **Next task:** **Task L — durable processing worker** (lease-owned `media_processing_jobs`: claim/heartbeat/complete/recover, single-flight the rendition pipeline). Then Stage B (Tasks M/N/O/Q: private + provider delivery, publication preflight + importer integration). See the Phase 06 progress section below.
+
+## Phase 06 progress (Media Infrastructure)
+Disposable Postgres for all DB verification: cluster on **:55406** (NOT the stale `.env.local` :55432), DBs `s2s2s_fresh` (0001–0006) and `s2s2s_upg` (0005-DB + 0006). Docker daemon still down → S3 real-endpoint verification remains an explicit release gate (env-gated suite retained). ffmpeg/ffprobe/sharp all present and exercised with real transforms.
+
+**Landed + verified (fake/real-local):**
+- Migration `0006` + storage abstraction (local + S3 adapter) + byte-driven inspection + canonical verified ingestion (prior 5 commits).
+- **Task I/K — image renditions** (`lib/server/media/renditions.ts`): canonical spec → `spec_digest` identity, idempotent per `(workspace, source, spec_digest)`; real sharp auto-orient + bounded resize + webp + EXIF strip; output flows through the same verified ingestion (re-hash/inspect/content-address/dedup); source integrity verified before processing. 6 unit + 5 integration tests.
+- **Task J — video renditions** (`lib/server/media/video.ts` + renditions): hardened ffmpeg (explicit arg arrays, `-nostdin`, `-protocol_whitelist file`, timeouts; source streamed to a temp file from a verified object, cleaned up). `poster` (frame → image pipeline) + `mp4_720` (bounded H.264/AAC, duration-capped). Fixed `inspectVideoFile` mime (ffprobe shared demuxer name → keyed on `major_brand`). 4 integration tests.
+
+**Gate status this stage:** `npm run typecheck` 0 errors; `npm run lint` 0 errors / 7 pre-existing warnings; `npm test` 60 unit (59 pass, 1 env-gated S3 skip); new media integration suites green on `s2s2s_fresh`. Full `test:integration` + `build` regression deferred to the next integration milestone (some existing integration suites require `ENCRYPTION_KEY`).
+
+**Not yet done (remaining Phase 06):** Task L (durable worker); Stage B delivery + canonical integration (M/N/O/Q); Stage C lifecycle (P legacy remediation, R GC, W audit/observability); Stage D app (S media API, T UI, U Playwright smoke); Stage E verification + the mandatory import→approve→schedule→tamper regression, failure-injection matrix (1–12), docs (MEDIA-INFRASTRUCTURE/OPERATIONS, PHASE-06-REPORT, MEDIA-01..15), and Phase 07 handover. **The canonical pipeline is NOT yet wired into the live importer/publisher/delivery routes — competing legacy `assets.storage_path` path still authoritative until Stage B.**
 
 ## Verified capabilities — Phase 05 (ran and observed this phase)
 - `npm run typecheck` — passes (0 errors).

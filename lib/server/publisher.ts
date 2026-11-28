@@ -1,10 +1,12 @@
 import { readFile } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import type { PoolClient } from 'pg';
 import { pool, q, logEvent } from './db';
-import { signPublicAsset } from './security';
 import { openAccountToken, capabilityGate, requiredCapability } from './credentials';
 import { assertPublishingEnabled } from './env';
+import { getStorage, type StorageAdapter } from './storage/index';
+import { materializeAndVerify, type Materialized } from './media/access';
+import { authorizeProviderFetch } from './media/delivery';
 import { composeCaption } from '../shared/providers';
 import { type Certainty, type FailureCode, disposition, retryPlan, MAX_ATTEMPTS } from '../shared/execution';
 
@@ -30,7 +32,15 @@ export type Target = {
   attempt_count: number; lease_owner: string | null; lease_token: string | null;
   cancel_requested_at: string | null; account_status: string; revoked_at: string | null;
 };
-export type Asset = { id: string; storage_path: string; mime_type: string; name: string; pinned_digest: string | null };
+export type Asset = {
+  id: string; name: string; mime_type: string;
+  storage_path: string | null; pinned_digest: string | null;
+  object_id: string | null;
+  obj_backend: string | null; obj_key: string | null; obj_digest: string | null; obj_mime: string | null; obj_status: string | null;
+};
+/** An asset whose approved bytes have been verified and materialized to a controlled
+ *  temp file; the provider is handed exactly these bytes (no re-open, no TOCTOU). */
+export type ReadyAsset = Asset & { localPath: string; verifiedMime: string };
 export type Receipt = { remoteId: string; url?: string; providerPublishedAt?: string };
 
 export class ProviderError extends Error {
@@ -42,7 +52,7 @@ export class ProviderError extends Error {
   ) { super(message); }
 }
 
-export type ExecContext = { target: Target; assets: Asset[]; token: string };
+export type ExecContext = { target: Target; assets: ReadyAsset[]; token: string };
 export type InspectResult = { published: true; receipt: Receipt } | { published: false } | 'inconclusive';
 export interface ProviderAdapter {
   name: string;
@@ -76,20 +86,48 @@ async function fencedUpdate(c: PoolClient, targetId: string, deps: Deps, set: st
   return (r.rowCount ?? 0) > 0;
 }
 
-// ── Pure byte-level asset integrity (fixes the Phase 03 NULL-digest fail-open) ──
-async function verifyAssets(assets: Asset[]): Promise<void> {
-  for (const a of assets) {
-    // A required media asset with a missing/invalid/unverifiable digest MUST block
-    // a NEW external publication (Task I). No digest = not verifiable = refuse.
-    if (!a.pinned_digest || !/^[a-f0-9]{64}$/.test(a.pinned_digest))
-      throw new ProviderError(`Asset ${a.name} has no verifiable pinned digest; reconcile media before publishing`, 'ASSET_INTEGRITY_FAILED', 'not_executed');
-    let bytes: Buffer;
-    try { bytes = await readFile(a.storage_path); }
-    catch { throw new ProviderError(`Asset ${a.name} bytes are missing or unreadable`, 'ASSET_INTEGRITY_FAILED', 'not_executed'); }
-    const actual = createHash('sha256').update(bytes).digest('hex');
-    if (actual !== a.pinned_digest)
-      throw new ProviderError(`Asset ${a.name} bytes changed since approval (digest mismatch)`, 'ASSET_INTEGRITY_FAILED', 'not_executed');
-  }
+// ── Canonical byte-level asset integrity + materialization (Task O) ─────────────
+/**
+ * Resolve each approved asset to the EXACT bytes that were approved, verify them
+ * independently, and materialize them into controlled temp files the adapter will
+ * dispatch. Resolution order is strict:
+ *   • object_id set  → the immutable canonical object is authoritative. A missing,
+ *                      tombstoned or digest-mismatched object BLOCKS publication —
+ *                      we NEVER fall back to the mutable legacy storage_path.
+ *   • object_id NULL → the one executable legacy-compatibility path, held to the
+ *                      SAME guarantee (read-once + digest assertion), not a weaker
+ *                      "the file exists" check.
+ * A missing/invalid pinned digest always blocks (closes the Phase 03 fail-open).
+ * Materialization reads the bytes once while hashing and asserts the hash — the
+ * file handed to the adapter IS the file that was verified (no TOCTOU reopen).
+ */
+async function verifyAndMaterialize(assets: Asset[], storage: StorageAdapter): Promise<{ ready: ReadyAsset[]; cleanup: () => Promise<void> }> {
+  const mats: Materialized[] = [];
+  const cleanup = async () => { for (const m of mats) await m.cleanup().catch(() => {}); };
+  try {
+    const ready: ReadyAsset[] = [];
+    for (const a of assets) {
+      if (!a.pinned_digest || !/^[a-f0-9]{64}$/.test(a.pinned_digest))
+        throw new ProviderError(`Asset ${a.name} has no verifiable pinned digest; reconcile media before publishing`, 'ASSET_INTEGRITY_FAILED', 'not_executed');
+      let mat: Materialized;
+      if (a.object_id) {
+        if (!a.obj_key || a.obj_status !== 'committed')
+          throw new ProviderError(`Asset ${a.name}: canonical media object is missing or not committed`, 'ASSET_INTEGRITY_FAILED', 'not_executed');
+        if (a.obj_digest !== a.pinned_digest)
+          throw new ProviderError(`Asset ${a.name}: canonical object digest does not match the approved digest`, 'ASSET_INTEGRITY_FAILED', 'not_executed');
+        try { mat = await materializeAndVerify(() => storage.createReadStream(a.obj_key!), a.pinned_digest, a.obj_mime ?? a.mime_type); }
+        catch { throw new ProviderError(`Asset ${a.name} failed canonical byte integrity verification`, 'ASSET_INTEGRITY_FAILED', 'not_executed'); }
+      } else {
+        if (!a.storage_path)
+          throw new ProviderError(`Asset ${a.name} has neither a canonical object nor a storage path`, 'ASSET_INTEGRITY_FAILED', 'not_executed');
+        try { mat = await materializeAndVerify(() => createReadStream(a.storage_path!), a.pinned_digest, a.mime_type); }
+        catch { throw new ProviderError(`Asset ${a.name} bytes are missing, unreadable or changed since approval`, 'ASSET_INTEGRITY_FAILED', 'not_executed'); }
+      }
+      mats.push(mat);
+      ready.push({ ...a, localPath: mat.path, verifiedMime: mat.mimeType });
+    }
+    return { ready, cleanup };
+  } catch (e) { await cleanup(); throw e; }
 }
 
 // ── Real provider adapters (network boundary; env kill-switch enforced here) ────
@@ -126,9 +164,10 @@ const facebookAdapter: ProviderAdapter = {
       if (typeof json.id !== 'string') throw new ProviderError('Meta returned no post id', 'RESPONSE_INVALID', 'unknown');
       return { remoteId: json.id };
     }
-    if (!['image/jpeg', 'image/png'].includes(assets[0].mime_type)) throw new ProviderError('Facebook image must be JPEG or PNG', 'UNSUPPORTED_CAPABILITY', 'not_executed');
+    if (!['image/jpeg', 'image/png'].includes(assets[0].verifiedMime)) throw new ProviderError('Facebook image must be JPEG or PNG', 'UNSUPPORTED_CAPABILITY', 'not_executed');
     const form = new FormData();
-    form.set('source', new Blob([new Uint8Array(await readFile(assets[0].storage_path))], { type: assets[0].mime_type }), assets[0].name);
+    // The verified bytes materialized at preflight — not a re-open of storage (no TOCTOU).
+    form.set('source', new Blob([new Uint8Array(await readFile(assets[0].localPath))], { type: assets[0].verifiedMime }), assets[0].name);
     form.set('caption', caption); form.set('access_token', token);
     const json = await metaFetch(`${base}/photos`, { method: 'POST', body: form, signal: AbortSignal.timeout(60000) }, 'unknown');
     if (typeof json.post_id !== 'string' && typeof json.id !== 'string') throw new ProviderError('No Facebook receipt', 'RESPONSE_INVALID', 'unknown');
@@ -167,14 +206,15 @@ const instagramAdapter: ProviderAdapter = {
   name: 'instagram', supportsReconcile: false,
   async execute({ target, assets, token }) {
     assertPublishingEnabled();
-    if (assets.length !== 1 || !['image/jpeg', 'image/png'].includes(assets[0].mime_type))
+    if (assets.length !== 1 || !['image/jpeg', 'image/png'].includes(assets[0].verifiedMime))
       throw new ProviderError('Instagram adapter requires exactly one JPEG/PNG image', 'UNSUPPORTED_CAPABILITY', 'not_executed');
-    const publicBase = process.env.PUBLIC_MEDIA_BASE_URL;
-    if (!publicBase || !publicBase.startsWith('https://'))
-      throw new ProviderError('Instagram requires PUBLIC_MEDIA_BASE_URL (public HTTPS)', 'UNSUPPORTED_CAPABILITY', 'not_executed');
-    const expires = Math.floor(Date.now() / 1000) + 3600;
     const asset = assets[0];
-    const imageUrl = `${publicBase.replace(/\/$/, '')}/api/public/assets/${asset.id}?expires=${expires}&signature=${signPublicAsset(asset.id, expires)}`;
+    if (!asset.object_id)
+      throw new ProviderError('Instagram requires a canonical media object for provider-fetch delivery', 'UNSUPPORTED_CAPABILITY', 'not_executed');
+    // Scoped, bounded provider-fetch grant for the EXACT approved object (Task N).
+    let imageUrl: string;
+    try { imageUrl = (await authorizeProviderFetch({ workspaceId: target.workspace_id, objectId: asset.object_id, publicationTargetId: target.id, accountId: target.account_id })).url; }
+    catch { throw new ProviderError('Instagram requires PUBLIC_MEDIA_BASE_URL (public HTTPS) for provider-fetch delivery', 'UNSUPPORTED_CAPABILITY', 'not_executed'); }
     const version = process.env.META_GRAPH_VERSION || 'v27.0';
     const base = `https://graph.facebook.com/${version}`;
     const created = await metaFetch(`${base}/${encodeURIComponent(target.provider_account_id)}/media`,
@@ -210,9 +250,16 @@ const SELECT_TARGET = `SELECT p.id,p.workspace_id,p.content_id,p.revision_id,p.v
   WHERE p.id=$1`;
 
 async function loadAssets(revisionId: string): Promise<Asset[]> {
-  return (await q<Asset>(`SELECT a.id,a.storage_path,a.mime_type,a.name,ra.digest AS pinned_digest
-    FROM revision_assets ra JOIN assets a ON a.id=ra.asset_id WHERE ra.revision_id=$1 ORDER BY ra.position`, [revisionId])).rows;
+  return (await q<Asset>(`SELECT a.id,a.name,a.mime_type,a.storage_path,ra.digest AS pinned_digest,
+      a.object_id,o.storage_backend AS obj_backend,o.storage_key AS obj_key,o.content_digest AS obj_digest,
+      o.mime_type AS obj_mime,o.status AS obj_status
+    FROM revision_assets ra JOIN assets a ON a.id=ra.asset_id
+    LEFT JOIN media_objects o ON o.id=a.object_id AND o.workspace_id=ra.workspace_id
+    WHERE ra.revision_id=$1 ORDER BY ra.position`, [revisionId])).rows;
 }
+/** Reconcile/inspect reads only remote state, never bytes — wrap raw assets so the
+ *  adapter contract is satisfied without materializing anything. */
+const asReady = (a: Asset): ReadyAsset => ({ ...a, localPath: '', verifiedMime: a.obj_mime ?? a.mime_type });
 
 /**
  * Atomically claim ONE due, fully-bound, approved, uncanceled publication and
@@ -292,6 +339,7 @@ export async function executePublication(targetId: string, deps: Deps): Promise<
     await logEvent(target.workspace_id, 'publication.failed', `${target.provider}: ${status}${code ? ` (${code})` : ''}`, targetId).catch(() => {});
   };
 
+  let assetCleanup: () => Promise<void> = async () => {}; // removes materialized temp bytes whatever the outcome
   try {
     // ── Preflight (centralized; repeated here, not trusted from schedule time) ──
     if (target.cancel_requested_at) { // caught before any dispatch → clean cancel
@@ -303,8 +351,8 @@ export async function executePublication(targetId: string, deps: Deps): Promise<
     if (target.expires_at && new Date(target.expires_at).getTime() <= Date.now()) { await settle('needs_reauth', 'AUTHORIZATION_REQUIRED', 'not_executed', 'Connection token expired'); return; }
     const adapter = adapters[target.provider];
     if (!adapter) { await settle('failed', 'UNSUPPORTED_CAPABILITY', 'not_executed', `No adapter for ${target.provider}`); return; }
-    const assets = await loadAssets(target.revision_id);
-    await verifyAssets(assets); // throws ASSET_INTEGRITY_FAILED (also closes the legacy NULL-digest hole)
+    const { ready: assets, cleanup } = await verifyAndMaterialize(await loadAssets(target.revision_id), getStorage()); // throws ASSET_INTEGRITY_FAILED on any integrity/canonical-resolution failure
+    assetCleanup = cleanup;
 
     // ── Capability gate (Task O): an account with registry evidence may only run
     //    an operation it has VERIFIED support for. Legacy accounts (no evidence)
@@ -348,6 +396,8 @@ export async function executePublication(targetId: string, deps: Deps): Promise<
       else { await settle('failed', code, certainty, `Retries exhausted after ${attemptNo} attempts: ${msg}`); return; }
     }
     await settle(disp, code, certainty, msg, nextAt);
+  } finally {
+    await assetCleanup();
   }
 }
 
@@ -413,7 +463,7 @@ export async function attemptReconcile(targetId: string, deps: Deps): Promise<Re
   if (!target || target.status !== 'needs_reconcile') return 'INCONCLUSIVE';
   const adapter = adapters[target.provider];
   if (!adapter?.supportsReconcile || !adapter.inspect) return 'UNSUPPORTED';
-  const assets = await loadAssets(target.revision_id);
+  const assets = (await loadAssets(target.revision_id)).map(asReady);
   const token = openAccountToken(target).token;
   const result = await adapter.inspect({ target, assets, token });
   if (result === 'inconclusive') return 'INCONCLUSIVE';

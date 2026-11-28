@@ -76,6 +76,13 @@ export type RenditionRow = {
 };
 export type RenditionResult = { rendition: RenditionRow; object: MediaObject | null; deduped: boolean };
 
+/** Reserve the idempotent identity row for a preset rendition of a source object,
+ *  WITHOUT processing it (the durable worker enqueues against this row). */
+export async function reserveRenditionFor(workspaceId: string, source: MediaObject, preset: ImagePreset | VideoPreset): Promise<RenditionRow> {
+  if (source.media_kind === 'image') { const spec = imageSpec(preset as ImagePreset); return reserveRendition(workspaceId, source.id, specDigest(spec), preset, spec, IMAGE_IMPL); }
+  const spec = videoSpec(preset as VideoPreset); return reserveRendition(workspaceId, source.id, specDigest(spec), preset, spec, FFMPEG_IMPL);
+}
+
 /** Reserve (or look up) the idempotent rendition identity row. */
 async function reserveRendition(workspaceId: string, sourceId: string, sd: string, preset: string, spec: object, impl: string): Promise<RenditionRow> {
   const ins = await q<RenditionRow>(

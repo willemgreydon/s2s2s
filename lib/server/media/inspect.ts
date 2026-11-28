@@ -3,6 +3,8 @@ import { promisify } from 'node:util';
 import sharp, { type Metadata } from 'sharp';
 
 const execFileP = promisify(execFile);
+// ffprobe gets only binary-lookup + temp env — never provider secrets or keys (Task L).
+const MEDIA_ENV: NodeJS.ProcessEnv = { PATH: process.env.PATH ?? '', NODE_ENV: process.env.NODE_ENV, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}) };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Centralized media inspection (Task F). Media type is decided by actual BYTES,
@@ -103,7 +105,7 @@ export async function inspectVideoFile(path: string): Promise<Inspection> {
   try {
     const r = await execFileP('ffprobe', [
       '-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-i', path,
-    ], { timeout: VIDEO_LIMITS.probeTimeoutMs, maxBuffer: 2 * 1024 * 1024 });
+    ], { timeout: VIDEO_LIMITS.probeTimeoutMs, maxBuffer: 2 * 1024 * 1024, env: MEDIA_ENV });
     out = r.stdout;
   } catch (e) {
     const msg = (e as { killed?: boolean }).killed ? 'video probe timed out' : 'video could not be probed';

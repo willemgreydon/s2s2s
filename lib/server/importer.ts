@@ -1,9 +1,10 @@
-import { readdir, lstat, readFile, copyFile, mkdir } from 'node:fs/promises';
+import { readdir, lstat, readFile } from 'node:fs/promises';
 import { resolve, join, extname, relative } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { q, logEvent, pool } from './db';
 import { createRevision } from './content';
+import { ingestImageBytes } from './media/ingest';
 
 const manifestSchema = z.object({
   title:z.string().min(1).max(180),
@@ -91,17 +92,20 @@ export async function importFolders() {
             await client.query(`INSERT INTO content(id,workspace_id,title,caption,hashtags,status,source_path,imported_hash,external_ref)
               VALUES($1,$2,$3,$4,$5,'draft',$6,$7,$6)`,
               [contentId,workspace.id,manifest.title,caption,tags,sourcePath,hash]);
-          await mkdir(resolve('storage/media'),{recursive:true});
+          // Canonical ingestion (Task Q): each file's captured bytes are inspected
+          // by type, size-bounded, hashed and committed to immutable content-
+          // addressed storage BEFORE the asset row references the resulting object.
+          // The verified mime/digest come from the object, never the extension. The
+          // storage_path is a non-filesystem sentinel — there is no legacy on-disk
+          // copy to fall back to. Changed bytes produce a new object (and below, a
+          // new revision), so a changed re-import can never inherit an approval.
           const assetIds:string[]=[];
           for (const asset of assets) {
-            const fileHash=createHash('sha256').update(asset.raw).digest('hex');
-            const safeName=`${fileHash}${extname(asset.name).toLowerCase()}`;
-            const path=resolve('storage/media',safeName);
-            await copyFile(join(postDir,'assets',asset.name),path);
+            const { object } = await ingestImageBytes({ workspaceId:workspace.id, bytes:asset.raw, declaredMime:asset.mime, declaredFilename:asset.name });
             const assetId=randomUUID();
-            await client.query(`INSERT INTO assets(id,content_id,workspace_id,name,mime_type,storage_path,bytes,content_digest)
-              VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-              [assetId,contentId,workspace.id,asset.name,asset.mime,path,asset.raw.length,fileHash]);
+            await client.query(`INSERT INTO assets(id,content_id,workspace_id,name,mime_type,storage_path,bytes,content_digest,object_id)
+              VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+              [assetId,contentId,workspace.id,asset.name,object.mime_type,`object://${object.id}`,Number(object.byte_size),object.content_digest,object.id]);
             assetIds.push(assetId);
           }
           // Append an immutable revision from this import's payload + its assets.

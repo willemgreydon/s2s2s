@@ -2,6 +2,7 @@ import { hostname } from 'node:os';
 import { pool } from '../lib/server/db';
 import { importFolders } from '../lib/server/importer';
 import { claimDue, recoverStaleLeases, executePublication } from '../lib/server/publisher';
+import { recoverStaleJobs, runOneJob } from '../lib/server/media/jobs';
 import { cleanupAuthAttempts } from '../lib/server/throttle';
 import { loadServerEnv, publishingEnabled } from '../lib/server/env';
 
@@ -29,6 +30,13 @@ async function main() {
         lastImport = Date.now();
       }
       if (Date.now() - lastCleanup > 300000) { await cleanupAuthAttempts(); lastCleanup = Date.now(); }
+      // Media processing is local-only (no provider call) → runs regardless of the
+      // publishing kill-switch. Recover abandoned job leases, then process one due
+      // job under a fenced lease. Bounded concurrency: one job per loop tick.
+      await recoverStaleJobs();
+      if (stopping) break;
+      const jobOutcome = await runOneJob(WORKER_ID);
+      if (jobOutcome && jobOutcome !== 'skipped') continue; // more media work may remain — poll again
       if (canPublish) {
         // Recover crashed workers' leases first, then claim one due job.
         await recoverStaleLeases(WORKER_ID);

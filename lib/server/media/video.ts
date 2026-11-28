@@ -20,16 +20,21 @@ const execFileP = promisify(execFile);
 const TRANSCODE_TIMEOUT_MS = 120_000;
 const FRAME_TIMEOUT_MS = 20_000;
 
+// Media subprocesses get ONLY the environment they need (binary lookup + temp dir)
+// — never the process's provider secrets or encryption keys (Task L). An explicit
+// allowlist, not a redaction of process.env, so a new secret can't leak by default.
+const MEDIA_ENV: NodeJS.ProcessEnv = { PATH: process.env.PATH ?? '', NODE_ENV: process.env.NODE_ENV, ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}) };
+
 // Probe the ffmpeg version once (sync; avoids a top-level await — see prior obs).
 let FFMPEG_IMPL = 'ffmpeg-unknown';
 try {
-  const out = execFileSync('ffmpeg', ['-version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const out = execFileSync('ffmpeg', ['-version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: MEDIA_ENV });
   FFMPEG_IMPL = `ffmpeg-${(out.match(/ffmpeg version (\S+)/)?.[1] ?? 'unknown')}`;
 } catch { /* ffmpeg absent — callers gate on availability */ }
 export { FFMPEG_IMPL };
 
 export function ffmpegAvailable(): boolean {
-  try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; }
+  try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore', env: MEDIA_ENV }); return true; } catch { return false; }
 }
 
 export type VideoPosterSpec = { v: 1; op: 'video'; preset: 'poster'; atSeconds: number };
@@ -44,7 +49,7 @@ export async function extractFrame(srcPath: string, atSeconds: number): Promise<
       '-nostdin', '-protocol_whitelist', 'file', '-y',
       '-ss', String(Math.max(0, atSeconds)), '-i', srcPath,
       '-frames:v', '1', '-f', 'image2', '-c:v', 'png', out,
-    ], { timeout: FRAME_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 });
+    ], { timeout: FRAME_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, env: MEDIA_ENV });
     return await readFile(out);
   } catch (e) {
     throw new MediaRejected((e as { killed?: boolean }).killed ? 'video frame extraction timed out' : 'video frame could not be extracted');
@@ -66,7 +71,7 @@ export async function transcodeMp4(srcPath: string, spec: VideoMp4Spec): Promise
       '-vf', `scale=w=min(${spec.maxWidth}\\,iw):h=min(${spec.maxHeight}\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2`,
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(spec.crf), '-pix_fmt', 'yuv420p',
       '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', out,
-    ], { timeout: TRANSCODE_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 });
+    ], { timeout: TRANSCODE_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, env: MEDIA_ENV });
     return { path: out, cleanup };
   } catch (e) {
     await cleanup();

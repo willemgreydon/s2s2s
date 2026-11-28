@@ -7,6 +7,7 @@
 - **Working branch:** `phase-06-media-infrastructure`
 - **Date:** 2026-11-28
 - **Next task:** **Phase 07 — Facebook Pages Production Integration** (handover below). Do not weaken the publishing fail-closed gate or the canonical media integrity path.
+- **Parallel UI track:** branch `experience-upgrade` carries an interface experience upgrade (presentational only — no server/API/DB/gate changes). Pass 1 shipped Overview/Flow/Pulse/Calendar/Review; typecheck 0, lint 0 errors (4 pre-existing warnings), build PASS (29 routes); test suites not re-run (run `npm run test:e2e` before merge). See `EXPERIENCE-UPGRADE.md`.
 
 ## Phase 06 progress (Media Infrastructure)
 Disposable Postgres for all DB verification: cluster on **:55406** (NOT the stale `.env.local` :55432), DBs `s2s2s_fresh` (0001–0006) and `s2s2s_upg` (0005-DB + 0006). Docker daemon still down → S3 real-endpoint verification remains an explicit release gate (env-gated suite retained). ffmpeg/ffprobe/sharp all present and exercised with real transforms.

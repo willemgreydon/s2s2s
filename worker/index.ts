@@ -3,6 +3,7 @@ import { pool } from '../lib/server/db';
 import { importFolders } from '../lib/server/importer';
 import { claimDue, recoverStaleLeases, executePublication } from '../lib/server/publisher';
 import { recoverStaleJobs, runOneJob } from '../lib/server/media/jobs';
+import { collectOrphans, sweepTombstoned } from '../lib/server/media/gc';
 import { cleanupAuthAttempts } from '../lib/server/throttle';
 import { loadServerEnv, publishingEnabled } from '../lib/server/env';
 
@@ -22,7 +23,7 @@ async function main() {
   loadServerEnv();
   const canPublish = publishingEnabled();
   console.log(`s2s2s worker ${WORKER_ID} online. Publishing ${canPublish ? 'ENABLED' : 'DISABLED (fail-closed; no claim, no recovery, no provider call)'}. Lease fencing active; ambiguous outcomes are never auto-retried.`);
-  let lastImport = 0, lastCleanup = 0;
+  let lastImport = 0, lastCleanup = 0, lastGc = 0;
   while (!stopping) {
     try {
       if (process.env.FOLDER_AUTO_IMPORT === 'true' && Date.now() - lastImport > 30000) {
@@ -30,6 +31,11 @@ async function main() {
         lastImport = Date.now();
       }
       if (Date.now() - lastCleanup > 300000) { await cleanupAuthAttempts(); lastCleanup = Date.now(); }
+      // Conservative media GC: OFF unless explicitly enabled. Two-stage + 24h grace
+      // (reference-safe) so unreferenced orphan objects are reclaimed, never live media.
+      if (process.env.MEDIA_GC_ENABLED === 'true' && Date.now() - lastGc > 600000) {
+        await collectOrphans(); await sweepTombstoned(); lastGc = Date.now();
+      }
       // Media processing is local-only (no provider call) → runs regardless of the
       // publishing kill-switch. Recover abandoned job leases, then process one due
       // job under a fenced lease. Bounded concurrency: one job per loop tick.

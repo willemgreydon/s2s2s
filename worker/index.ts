@@ -8,13 +8,16 @@ let stopping=false;
 process.on('SIGINT',()=>{stopping=true;});
 process.on('SIGTERM',()=>{stopping=true;});
 async function claim():Promise<string|null> {
+  // Only claim fully-bound targets whose approval is still valid (not revoked).
+  // Authority is the approval_decision — never the mutable content.status (INV-05).
   const result=await q<{id:string}>(`UPDATE publication_targets p
     SET status='publishing',attempted_at=now()
     WHERE p.id=(SELECT t.id FROM publication_targets t
-      JOIN content c ON c.id=t.content_id
       JOIN accounts a ON a.id=t.account_id
+      JOIN approval_decisions d ON d.id=t.approval_id
       WHERE t.status='scheduled' AND t.scheduled_at<=now()
-        AND c.status IN ('approved','scheduled') AND a.status='connected'
+        AND t.revision_id IS NOT NULL AND t.variant_id IS NOT NULL
+        AND d.revoked_at IS NULL AND a.status='connected'
       ORDER BY t.scheduled_at,t.id FOR UPDATE OF t SKIP LOCKED LIMIT 1)
     RETURNING p.id`);
   return result.rows[0]?.id ?? null;

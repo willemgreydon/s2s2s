@@ -8,7 +8,7 @@ Status legend: `done` · `in-progress` · `planned`.
 |---|-------|--------|
 | 01 | Engineering Baseline | **done** |
 | 02 | Identity & Workspace Isolation | **done** |
-| 03 | Content Domain Architecture | planned |
+| 03 | Content Domain Architecture | **done** |
 | 04 | Reliable Publishing Engine | planned |
 | 05 | Provider Authorization | planned |
 | 06 | Media Infrastructure | planned |
@@ -37,11 +37,11 @@ Status legend: `done` · `in-progress` · `planned`.
 - **Acceptance:** **All met** — adversarial authorization & isolation tests pass against real Postgres (13 integration + 7 new unit), authz enforced on every workspace-scoped mutation, throttling + CSP verified, worker still fail-closed. See `PHASE-02-REPORT.md`.
 - **Documented release blocker (does not gate phase):** MFA not yet implemented — required before unrestricted internet-facing deployment (see `docs/security/SECURITY.md`).
 
-## 03 — Content Domain Architecture
+## 03 — Content Domain Architecture — done
 - **Objective:** immutable content revisions, channel variants, campaigns, approval binding.
 - **Dependencies:** 02.
-- **Deliverables:** migrations for revisions, variants, campaigns, approval records, outbox events; schema-evolution conventions applied.
-- **Acceptance:** revisions immutable; approvals bind to a specific revision; migrations reversible-by-new-migration.
+- **Deliverables:** migration `0003_content_domain` (campaigns; `content` as stable identity + working draft; immutable `content_revisions` + append-only triggers; immutable `content_variants`; digest-pinned `revision_assets`; `review_requests` / `approval_decisions` / `approval_accounts`; publication revision+variant+approval binding + runnable-bound CHECK + legacy `blocked` state); `lib/server/content.ts` domain service; worker payload resolution from the pinned variant/revision (not live content) with media-digest verification; importer rewritten onto the domain (external-ref identity, change→new revision, no auto-authorization); API routes for campaigns, revisions, variants, reviews, decisions; revision/approval surfaced in `/api/state`.
+- **Acceptance:** **All met** — revisions/variants immutable (DB trigger); approvals bind exact revision + variant + enumerated accounts; a new revision/account never inherits approval; scheduled payloads pinned and unchanged by later edits; legacy pending publications `blocked` (no invented approvals); publishing kill-switch intact. 17 unit + 28 integration tests pass against real Postgres (15 new content-domain tests); fresh + legacy-upgrade migrations verified. See `PHASE-03-REPORT.md` and `docs/engineering/CONTENT-DOMAIN.md`.
 
 ## 04 — Reliable Publishing Engine
 - **Objective:** durable queue, execution leases, idempotency, receipts, reconciliation.

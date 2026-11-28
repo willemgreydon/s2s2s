@@ -53,3 +53,41 @@ Concise log of significant decisions. For larger ones, add an ADR under `docs/ad
 
 - **D16 — Split `lib/server/auth.ts` into a pure `authz.ts` + a thin request wrapper.**
   The pure layer (sessions, `requirePermission`, membership mutations, origin predicate) imports no `next/headers`, so the adversarial suite exercises the real service + Postgres constraints directly instead of mocking authorization. Routes still import from `@/lib/server/auth` unchanged.
+
+## Phase 03
+
+- **D17 — `content` = stable editorial identity + mutable working draft; each explicit save creates an immutable revision (hybrid model).**
+  Rather than splitting into a new identity table, the existing `content` row stays as the durable identity *and* the current working draft (title/caption/hashtags), gaining `current_revision_id`, `campaign_id`, `external_ref`, `archived_at`, `created_by`. Publication-relevant payload is snapshotted into `content_revisions`. Chosen for the least churn to the importer and UI (both keep writing/reading the draft fields) while making every publishable artifact immutable. A revision is created on each explicit save/import — never per keystroke.
+
+- **D18 — Revision/variant immutability enforced by a BEFORE UPDATE trigger, not only in code.**
+  `reject_row_update()` raises on any UPDATE of `content_revisions`, `content_variants`, `revision_assets` (INV-03/04). DELETE is intentionally left to FK cascade (workspace/content teardown) and application policy never deletes approved artifacts; ALTER is unaffected so migrations/maintenance still work. Database-level because an application-only guarantee regresses silently.
+
+- **D19 — Concurrency-safe revision numbering via `SELECT … FOR UPDATE` on the parent content row + `UNIQUE(content_id, rev_no)`.**
+  `createRevision` locks the content row, reads `MAX(rev_no)+1`, inserts. The unique constraint is the backstop. Verified by a concurrent-creation test (5 parallel creations → gap-free unique numbers). No unprotected read-then-insert.
+
+- **D20 — Approval binds the exact (revision, variant, enumerated account set); authority is the `approval_decision`, never a generic `content.status`.**
+  `approval_decisions` + `approval_accounts` record the precise approved artifact and destination scope. A new revision changes `current_revision_id` so a prior approval no longer applies; a newly connected account is not in the enumerated `approval_accounts`. The worker claims on a non-revoked `approval_decision`, not on `content.status` (INV-05).
+
+- **D21 — Single-owner approval is a convenience over the same review/decision primitives, not a second code path.**
+  `/api/content/approve` calls `approveCurrentRevision`, which `submitReview` + `recordDecision` for the current revision across the currently connected publishable accounts (an explicit, enumerated scope). The explicit `/api/reviews` + `/api/reviews/decide` endpoints exist for the REVIEWER workflow and share the identical service functions — no blanket auto-approval, no duplicate lifecycle logic.
+
+- **D22 — Channel variants are immutable and auto-created per provider at approval time.**
+  A `content_variant` is pinned to a revision; editing one means creating a new variant (optional `predecessor_id` chain), so scheduled publications keep the exact variant they bound (INV-04). Because the current UI has no variant editor, approval auto-creates one default variant per approved provider, derived from the revision — every publication is variant-pinned without UI change. A full variant editor is Phase 11.
+
+- **D23 — Media integrity by digest pinning, not storage introspection.**
+  `assets` gains a SHA-256 `content_digest` (the importer already computed it and discarded it) and a `workspace_id`. `revision_assets` captures the ordered asset references *and their digests at revision time*; the worker refuses to publish if an asset's current digest no longer matches the pinned digest (INV-07). Legacy digests are backfilled from the content-addressed filename (`storage/media/<sha256>.<ext>`) where present, else left NULL (unverified) — never fabricated.
+
+- **D24 — Publications bind revision + variant + approval with composite workspace FKs and a runnable-bound CHECK.**
+  `publication_targets` gains `revision_id`, `variant_id`, `approval_id` (composite `(workspace_id, …)` FKs) and `CHECK (status <> 'scheduled' OR all three bound)`. The worker resolves its payload from the pinned variant/revision snapshot and pinned assets — never from live `content` (INV-06). This is the deterministic contract Phase 04 consumes.
+
+- **D25 — Legacy publications are classified, never silently re-authorized.**
+  `0003` moves existing pending (`scheduled`/`publishing`) targets to an explicit `blocked` state (preserving their history and error context) because they lack revision-bound approval evidence. Published/failed/canceled/needs_* rows are left exactly as-is. Legacy content gets a synthesized revision 1 from its current payload (a real digest, not fabricated) and `current_revision_id`, but **no** approval rows are invented — legacy "approved" content must be re-reviewed before it can publish.
+
+- **D26 — Importer maps a source folder to one stable content identity via `external_ref`; a changed re-import appends a revision.**
+  First import creates the content; an unchanged re-import is idempotent (via the `imports` hash); a changed re-import creates a *new immutable revision* of the same content and resets it to `draft` (so approval never carries over). Importer auto-scheduling was removed in Phase 03 — it previously inserted `publication_targets` directly, bypassing approval, which the binding invariant now forbids. `autoPublish` in the manifest is accepted but ignored; governed auto-approval is a later phase.
+
+- **D27 — Transaction boundaries live in the domain service, reused by routes/importer/worker.**
+  `lib/server/content.ts` owns every multi-entity operation (revision + asset pinning + draft advance; decision + scope + status; schedule + binding) inside one transaction, and accepts an optional existing `PoolClient` so the importer composes it into its own transaction. No route or worker re-implements lifecycle SQL.
+
+- **D28 — Domain events reuse the existing `events`/`logEvent` table; no event bus yet.**
+  `campaign.created`, `content.created`, `content.revision.created`, `content.variant.created`, `review.requested`, `review.approved`, `review.changes_requested`, `review.rejected`, `review.approval_revoked`, `publication.scheduled` are written within the same transaction as the change where it matters. A transactional outbox / async delivery is deferred to Phase 04, consistent with D1's single-infrastructure-dependency stance.

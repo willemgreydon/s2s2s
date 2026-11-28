@@ -160,6 +160,7 @@ export function responseError(error: unknown): Response {
     message === 'INVALID_ORIGIN' ? 403 :
     message === 'THROTTLED' ? 429 :
     message === 'NOT_FOUND' ? 404 :
+    message === 'CONFLICT' ? 409 :
     message === 'INVALID_INPUT' ? 400 : 500;
   if (code === 500) console.error('Request failed:', error);
   return Response.json({ error: code === 500 ? 'Internal server error' : message }, { status: code });

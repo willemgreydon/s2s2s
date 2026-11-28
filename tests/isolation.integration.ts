@@ -121,9 +121,11 @@ test('a workspace A owner has no access to workspace B', { skip }, async () => {
 
 // ── Database-level workspace isolation (the critical example) ─────────────────
 test('a publication cannot bind a foreign-workspace account or content', { skip }, async () => {
+  // status='canceled' keeps these rows non-runnable so the Phase-03
+  // runnable-binding CHECK does not preempt the composite-FK test under scrutiny.
   const insertTarget = (contentId: string, accountId: string) => sqlstate(
-    `INSERT INTO publication_targets(id,workspace_id,content_id,account_id,scheduled_at,idempotency_key)
-       VALUES ($1,$2,$3,$4, now()+interval '1 hour', $5)`,
+    `INSERT INTO publication_targets(id,workspace_id,content_id,account_id,scheduled_at,idempotency_key,status)
+       VALUES ($1,$2,$3,$4, now()+interval '1 hour', $5, 'canceled')`,
     [randomUUID(), id.wsA, contentId, accountId, `k-${randomUUID()}`]);
   // wsA target + wsB account → composite FK rejects (foreign_key_violation 23503)
   assert.equal(await insertTarget(id.contentA, id.accountB), '23503');

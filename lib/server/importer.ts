@@ -3,11 +3,14 @@ import { resolve, join, extname, relative } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { q, logEvent, pool } from './db';
-import { PUBLISHABLE } from '../shared/providers';
-import { validatePublishTarget } from '../shared/capabilities';
+import { createRevision } from './content';
 
 const manifestSchema = z.object({
   title:z.string().min(1).max(180),
+  // Phase 03: imported content is always a draft and must pass through governed
+  // approval before scheduling. autoPublish/scheduledAt/targetAccountIds are
+  // accepted for manifest compatibility but no longer auto-authorize anything
+  // (an importer approval bypass would violate the approval-binding invariant).
   scheduledAt:z.iso.datetime({offset:true}).optional(),
   autoPublish:z.boolean().optional().default(false),
   targetAccountIds:z.array(z.uuid()).max(12).optional().default([])
@@ -72,46 +75,49 @@ export async function importFolders() {
           [workspace.id,sourcePath,hash])).rowCount) {
           results.push({workspace:workspace.slug,folder:folder.name,outcome:'unchanged'});continue;
         }
-        const id=randomUUID();
-        const autoRequested=manifest.autoPublish && process.env.AUTO_PUBLISH_IMPORTED==='true';
-        const autoEligible=autoRequested && !!manifest.scheduledAt && manifest.targetAccountIds.length>0;
-        const targetAccounts=autoEligible ? (await q<{id:string;provider:string}>(
-          'SELECT id,provider FROM accounts WHERE workspace_id=$1 AND id=ANY($2::uuid[]) AND status=\'connected\'',
-          [workspace.id,manifest.targetAccountIds])).rows : [];
-        const canAuto=autoEligible && targetAccounts.length===manifest.targetAccountIds.length &&
-          targetAccounts.every(a=>PUBLISHABLE.has(a.provider) &&
-            !validatePublishTarget(a.provider,caption,normalizedHashtags(hashtags),assets.map(x=>x.mime),
-              !!process.env.PUBLIC_MEDIA_BASE_URL?.startsWith('https://'))) &&
-          new Date(manifest.scheduledAt!).getTime()>Date.now();
+        const tags=normalizedHashtags(hashtags);
         const client=await pool.connect();
+        let outcome:'imported_draft'|'revised_draft';
         try {
           await client.query('BEGIN');
-          await client.query(`INSERT INTO content(id,workspace_id,title,caption,hashtags,status,source_path,imported_hash)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-            [id,workspace.id,manifest.title,caption,normalizedHashtags(hashtags),canAuto?'scheduled':'draft',sourcePath,hash]);
+          // One stable content identity per source folder (workspace-scoped
+          // external_ref). First import creates it; a changed re-import adds a
+          // NEW immutable revision — existing approved revisions and any pinned
+          // scheduled publications are untouched, and approval never carries over.
+          const existing=(await client.query<{id:string}>(
+            'SELECT id FROM content WHERE workspace_id=$1 AND external_ref=$2 FOR UPDATE',[workspace.id,sourcePath])).rows[0];
+          const contentId=existing?.id ?? randomUUID();
+          if (!existing)
+            await client.query(`INSERT INTO content(id,workspace_id,title,caption,hashtags,status,source_path,imported_hash,external_ref)
+              VALUES($1,$2,$3,$4,$5,'draft',$6,$7,$6)`,
+              [contentId,workspace.id,manifest.title,caption,tags,sourcePath,hash]);
           await mkdir(resolve('storage/media'),{recursive:true});
+          const assetIds:string[]=[];
           for (const asset of assets) {
             const fileHash=createHash('sha256').update(asset.raw).digest('hex');
             const safeName=`${fileHash}${extname(asset.name).toLowerCase()}`;
             const path=resolve('storage/media',safeName);
             await copyFile(join(postDir,'assets',asset.name),path);
-            await client.query(`INSERT INTO assets(id,content_id,name,mime_type,storage_path,bytes) VALUES($1,$2,$3,$4,$5,$6)`,
-              [randomUUID(),id,asset.name,asset.mime,path,asset.raw.length]);
+            const assetId=randomUUID();
+            await client.query(`INSERT INTO assets(id,content_id,workspace_id,name,mime_type,storage_path,bytes,content_digest)
+              VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+              [assetId,contentId,workspace.id,asset.name,asset.mime,path,asset.raw.length,fileHash]);
+            assetIds.push(assetId);
           }
+          // Append an immutable revision from this import's payload + its assets.
+          // This also resets content to 'draft', so a changed re-import can never
+          // inherit a prior approval.
+          await createRevision({workspaceId:workspace.id,contentId,title:manifest.title,caption,hashtags:tags,
+            provenance:`import:${sourcePath}`,assetIds},client);
           await client.query('INSERT INTO imports(workspace_id,source_path,content_hash,content_id) VALUES($1,$2,$3,$4)',
-            [workspace.id,sourcePath,hash,id]);
-          if (canAuto) for(const target of targetAccounts) {
-            const pkey=`folder:${hash}:${target.id}`;
-            await client.query(`INSERT INTO publication_targets(id,workspace_id,content_id,account_id,scheduled_at,idempotency_key)
-              VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
-              [randomUUID(),workspace.id,id,target.id,manifest.scheduledAt,pkey]);
-          }
+            [workspace.id,sourcePath,hash,contentId]);
           await client.query('COMMIT');
+          outcome=existing?'revised_draft':'imported_draft';
         } catch(e) { await client.query('ROLLBACK'); throw e; }
         finally {client.release();}
-        await logEvent(workspace.id,'signal.ingested',`Imported ${folder.name}${canAuto?' and scheduled approved destinations':''}`,id);
-        results.push({workspace:workspace.slug,folder:folder.name,outcome:canAuto?'auto_scheduled':'imported_draft',
-          detail:autoRequested&&!canAuto?'Auto-publishing gate unmet; retained as draft':undefined});
+        await logEvent(workspace.id,'signal.ingested',`Imported ${folder.name} (${outcome})`,undefined);
+        results.push({workspace:workspace.slug,folder:folder.name,outcome,
+          detail:manifest.autoPublish?'autoPublish ignored in Phase 03; imported as draft for governed approval':undefined});
       } catch(e) {
         results.push({workspace:workspace.slug,folder:folder.name,outcome:'error',detail:e instanceof Error?e.message:String(e)});
       }

@@ -4,10 +4,10 @@ import { decrypt, signPublicAsset } from './security';
 import { assertPublishingEnabled } from './env';
 import { composeCaption } from '../shared/providers';
 
-type Target={id:string;workspace_id:string;content_id:string;provider:string;
+type Target={id:string;workspace_id:string;content_id:string;revision_id:string;provider:string;
   provider_account_id:string;encrypted_token:string;expires_at:string|null;
   caption:string;hashtags:string[];status:string};
-type Asset={id:string;storage_path:string;mime_type:string;name:string};
+type Asset={id:string;storage_path:string;mime_type:string;name:string;pinned_digest:string|null;content_digest:string|null};
 export type Receipt={remoteId:string};
 export class ProviderError extends Error { constructor(message:string, public reauth=false) {super(message);} }
 async function parseGraph(response:Response) {
@@ -90,14 +90,25 @@ async function publishInstagram(target:Target,assets:Asset[],token:string):Promi
 export async function executePublication(targetId:string) {
   // Fail-closed gate: refuse before any DB read, token decrypt or provider call.
   assertPublishingEnabled();
-  const targetRes=await q<Target>(`SELECT p.id,p.workspace_id,p.content_id,a.provider,a.provider_account_id,a.encrypted_token,
-    a.expires_at,c.caption,c.hashtags,p.status FROM publication_targets p
+  // Resolve the DETERMINISTIC, approval-bound artifact: payload from the pinned
+  // immutable variant (overrides) / revision snapshot — never live content
+  // (INV-06). Assets are the revision's pinned, ordered references (INV-07).
+  const targetRes=await q<Target>(`SELECT p.id,p.workspace_id,p.content_id,p.revision_id,a.provider,a.provider_account_id,a.encrypted_token,
+    a.expires_at,COALESCE(v.caption_override,r.caption) AS caption,COALESCE(v.hashtags_override,r.hashtags) AS hashtags,p.status
+    FROM publication_targets p
     JOIN accounts a ON a.id=p.account_id AND a.workspace_id=p.workspace_id
-    JOIN content c ON c.id=p.content_id AND c.workspace_id=p.workspace_id WHERE p.id=$1`,[targetId]);
+    JOIN content_revisions r ON r.id=p.revision_id AND r.workspace_id=p.workspace_id
+    JOIN content_variants v ON v.id=p.variant_id AND v.workspace_id=p.workspace_id WHERE p.id=$1`,[targetId]);
   const target=targetRes.rows[0];
   if (!target || target.status!=='publishing') throw new Error('Publication not claimed');
-  const assets=(await q<Asset>('SELECT id,storage_path,mime_type,name FROM assets WHERE content_id=$1 ORDER BY name',[target.content_id])).rows;
+  const assets=(await q<Asset>(`SELECT a.id,a.storage_path,a.mime_type,a.name,ra.digest AS pinned_digest,a.content_digest
+    FROM revision_assets ra JOIN assets a ON a.id=ra.asset_id WHERE ra.revision_id=$1 ORDER BY ra.position`,[target.revision_id])).rows;
   try {
+    // Fail-closed media integrity: refuse to publish an approved artifact whose
+    // asset bytes no longer match what was pinned at revision time (INV-07).
+    for (const a of assets)
+      if (a.pinned_digest && a.content_digest && a.pinned_digest!==a.content_digest)
+        throw new ProviderError(`Asset ${a.name} changed since approval; reconcile before publishing`);
     if (target.expires_at && new Date(target.expires_at).getTime()<=Date.now())
       throw new ProviderError('Connection token expired; reconnect account',true);
     const token=decrypt(target.encrypted_token);

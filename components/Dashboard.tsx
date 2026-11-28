@@ -8,7 +8,8 @@ import { CHANNELS,composeCaption } from '@/lib/shared/providers';
 import { roleHas, type Permission, type Role } from '@/lib/shared/permissions';
 
 type Workspace={id:string;name:string;slug:string;role:string};
-type Content={id:string;workspace_id:string;title:string;caption:string;hashtags:string[];status:string;source_path:string|null;created_at:string};
+type Content={id:string;workspace_id:string;title:string;caption:string;hashtags:string[];status:string;source_path:string|null;created_at:string;
+  current_revision_id?:string|null;current_rev_no?:number|null;current_revision_approved?:boolean};
 type Account={id:string;workspace_id:string;provider:string;provider_account_id:string;display_name:string;status:string;expires_at:string|null};
 type Publication={id:string;workspace_id:string;content_id:string;account_id:string;status:string;scheduled_at:string;completed_at:string|null;remote_id:string|null;error_message:string|null;provider:string;account_name:string;title:string};
 type Event={id:string;workspace_id:string;kind:string;detail:string;created_at:string};

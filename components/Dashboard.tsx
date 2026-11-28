@@ -1,9 +1,9 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, ArrowDownToLine, ArrowRight, CalendarDays, Check, CheckCircle2, ChevronDown,
-  CircleAlert, Clock3, Code2, ExternalLink, FileText, FolderInput, GitBranch,
+  ChevronLeft, ChevronRight, CircleAlert, Clock3, Code2, ExternalLink, FileText, FolderInput, GitBranch,
   LayoutDashboard, Library, LogOut, Menu, Plus, RadioTower, RefreshCw, Send, Settings2,
-  ShieldCheck, SlidersHorizontal, Sparkles, X, Zap } from 'lucide-react';
+  ShieldCheck, X, Zap } from 'lucide-react';
 import { CHANNELS,composeCaption } from '@/lib/shared/providers';
 import { roleHas, type Permission, type Role } from '@/lib/shared/permissions';
 
@@ -30,6 +30,8 @@ const df=(value:string|null|undefined)=>value?new Intl.DateTimeFormat('en-GB',{
 type Card={id:string;title:string;sub:string;status:string};
 const cardFromContent=(c:Content):Card=>({id:c.id,title:c.title,sub:c.source_path?'Imported source':'Manual draft',status:c.status});
 const cardFromPub=(p:Publication):Card=>({id:p.id,title:p.title,sub:p.provider+' · '+p.account_name,status:p.status});
+// Local-day key so calendar grouping matches the editorial timezone, not UTC.
+const dayKeyOf=(iso:string)=>{const d=new Date(iso);return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;};
 function Label({children}:{children:React.ReactNode}){return <div className="overline">{children}</div>}
 function StatePill({value}:{value:string}){return <span className={'pill state-'+value}>{value.replaceAll('_',' ')}</span>}
 function SignalArtwork({small=false}:{small?:boolean}){
@@ -72,6 +74,7 @@ export default function Dashboard(){
   const [scheduleTime,setScheduleTime]=useState('');
   const [selectTx,setSelectTx]=useState<string|null>(null),[discovered,setDiscovered]=useState<{externalId:string;provider:string;accountType:string;displayName:string;username:string|null}[]>([]),[picks,setPicks]=useState<string[]>([]);
   const [media,setMedia]=useState<MediaObject[]|null>(null),[mediaError,setMediaError]=useState(''),[uploading,setUploading]=useState(false);
+  const [calOffset,setCalOffset]=useState(0),[calDay,setCalDay]=useState<string|null>(null);
   const refresh=useCallback(async()=>{
     const res=await fetch('/api/state',{cache:'no-store'});
     if(res.status===401){window.location.href='/login';return;}
@@ -194,6 +197,12 @@ export default function Dashboard(){
   const receipts=publications.filter(p=>p.confirmed_at).slice(0,8);
   const byChannel=liveChannels.map(a=>({a,n:publishedP.filter(p=>p.account_id===a.id).length})).filter(x=>x.n>0);
   const successRate=(publishedP.length+failedP.length)>0?Math.round(publishedP.length/(publishedP.length+failedP.length)*100):null;
+  const calBase=new Date();calBase.setHours(0,0,0,0);calBase.setDate(1);calBase.setMonth(calBase.getMonth()+calOffset);
+  const calYear=calBase.getFullYear(),calMonth=calBase.getMonth();
+  const calFirstDow=(new Date(calYear,calMonth,1).getDay()+6)%7;
+  const calDays=new Date(calYear,calMonth+1,0).getDate();
+  const monthLabel=new Intl.DateTimeFormat('en-GB',{month:'long',year:'numeric'}).format(calBase);
+  const calList=calDay?publications.filter(p=>dayKeyOf(p.scheduled_at)===calDay):publications;
   return <div className="app-layout">
     <aside className={'sidebar '+(sidebarOpen?'open':'')}>
       <div className="sidebar-head"><div className="wordmark">s2s2s<span>.</span></div><div className="sidebar-sub">SIGNAL SYSTEM / 001</div></div>
@@ -235,7 +244,16 @@ export default function Dashboard(){
           {l.cards.length?<>{l.cards.slice(0,8).map(c=><button className="lane-card" key={c.id} onClick={()=>changeView(l.to)}><strong>{c.title}</strong><div className="lane-card-foot"><small>{c.sub}</small><StatePill value={c.status}/></div></button>)}{l.cards.length>8&&<button className="text-button" onClick={()=>changeView(l.to)}>+{l.cards.length-8} more <ArrowRight size={13}/></button>}</>
             :<p className="muted micro">{l.empty}</p>}</section>)}</div>
         <div className="panel"><strong>Automation contract</strong><p className="muted">This board reflects live state — drafts, approvals, scheduled jobs and confirmed deliveries. Visual workflow editing, RSS triggers, AI synthesis, rule builders, and performance-driven loops are roadmap modules, not shipped functionality.</p></div></div>}
-      {view==='calendar'&&<section className="panel"><div className="panel-head"><h2>Scheduled & delivered</h2><span>{publications.length} TARGET JOBS</span></div>{publications.length?publications.map(p=><div className="list-row large-row" key={p.id}><div><strong>{p.title}</strong><small>{p.provider} · {p.account_name}</small><small>{df(p.scheduled_at)} · {p.remote_id?'Receipt: '+p.remote_id:'No receipt yet'}</small>{p.error_message&&<p className="error-text">{p.error_message}</p>}</div><StatePill value={p.status}/></div>):<Empty title="Nothing scheduled yet" body="Approve a draft and choose a connected destination account." onAction={()=>changeView('studio')} action="Go to studio"/>}</section>}
+      {view==='calendar'&&<>
+        <section className="panel"><div className="panel-head"><h2>{monthLabel}</h2><div className="cal-nav"><button className="icon-button" aria-label="Previous month" onClick={()=>{setCalOffset(o=>o-1);setCalDay(null);}}><ChevronLeft size={17}/></button>{calOffset!==0&&<button className="text-button" onClick={()=>{setCalOffset(0);setCalDay(null);}}>Today</button>}<button className="icon-button" aria-label="Next month" onClick={()=>{setCalOffset(o=>o+1);setCalDay(null);}}><ChevronRight size={17}/></button></div></div>
+          <div className="cal-grid">{['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=><div className="cal-dow" key={d}>{d}</div>)}
+            {Array.from({length:calFirstDow},(_,i)=><div className="cal-cell blank" key={'b'+i}/>)}
+            {Array.from({length:calDays},(_,i)=>{const day=i+1;const k=`${calYear}-${calMonth}-${day}`;const items=publications.filter(p=>dayKeyOf(p.scheduled_at)===k);
+              if(!items.length)return <div className="cal-cell" key={day}><span className="cal-num">{day}</span></div>;
+              const attn=items.some(p=>['failed','needs_reconcile','needs_reauth'].includes(p.status));
+              return <button className={'cal-cell has'+(calDay===k?' sel':'')} key={day} aria-label={`${day}, ${items.length} publication(s)`} onClick={()=>setCalDay(calDay===k?null:k)}><span className="cal-num">{day}</span><span className={'cal-dot'+(attn?' attn':'')}>{items.length}</span></button>;})}</div></section>
+        <section className="panel"><div className="panel-head"><h2>{calDay?'Selected day':'Scheduled & delivered'}</h2>{calDay?<button className="text-button" onClick={()=>setCalDay(null)}>Clear <X size={13}/></button>:<span>{publications.length} TARGET JOBS</span>}</div>
+          {calList.length?calList.map(p=><div className="list-row large-row" key={p.id}><div><strong>{p.title}</strong><small>{p.provider} · {p.account_name}</small><small>{df(p.scheduled_at)} · {p.confirmed_at?'Receipt'+(p.evidence_source?' · '+p.evidence_source:''):p.remote_id?'Receipt: '+p.remote_id:'No receipt yet'}</small>{p.error_message&&<p className="error-text">{p.error_message}</p>}</div><div className="exec-side"><StatePill value={p.status}/>{p.remote_url&&<a className="text-button" href={p.remote_url} target="_blank" rel="noreferrer">Open <ExternalLink size={12}/></a>}</div></div>):<Empty title="Nothing scheduled yet" body="Approve a draft and choose a connected destination account." onAction={()=>changeView('studio')} action="Go to studio"/>}</section></>}
       {view==='channels'&&<>{selectTx&&discovered.length>0&&can('channels.manage')&&<div className="panel"><div className="panel-head"><h2>Select accounts to connect</h2><span>{discovered.length} DISCOVERED</span></div><p className="muted">Authorization succeeded. Choose which discovered accounts to add to {ws?.name}. Nothing is connected until you confirm.</p><fieldset className="account-select"><legend>Discovered accounts</legend>{discovered.map(d=><label key={d.externalId}><input type="checkbox" checked={picks.includes(d.externalId)} onChange={e=>setPicks(x=>e.target.checked?[...x,d.externalId]:x.filter(t=>t!==d.externalId))}/><span>{d.displayName}<small>{d.provider} · {d.accountType}</small></span></label>)}</fieldset><div className="modal-actions"><button className="secondary" type="button" onClick={()=>{setSelectTx(null);setDiscovered([]);setPicks([]);}}>Cancel</button><button className="primary" type="button" disabled={busy||!picks.length} onClick={connectDiscovered}><Plus size={15}/> Connect selected</button></div></div>}<div className="channel-grid">{CHANNELS.map(provider=>{
         const linked=accounts.filter(a=>a.provider===provider.id && a.status!=='disconnected');
         return <section className="panel channel-card" key={provider.id}><div className="channel-top"><div className="channel-icon">{provider.name.slice(0,2).toUpperCase()}</div><span className={'pill '+(provider.mode==='supported'?'connected':'planned')}>{provider.mode==='supported'?'API ADAPTER':'PLANNED'}</span></div><h2>{provider.name}</h2><p>{provider.detail}</p>{linked.length?linked.map(a=><div className="connected-row" key={a.id}><div><strong>{a.display_name}</strong><small>{a.status}{a.status==='connected'?' · capability unverified until confirmed':''}{a.expires_at?' · expires '+df(a.expires_at):''}</small></div>{can('channels.manage')&&<div className="row-actions">{a.status==='needs_reauth'&&<a className="text-button" href={`/api/oauth/start?provider=${provider.id}&workspaceId=${workspaceId}&reconnect=${a.id}`}>Reauthorize</a>}<button className="text-button" disabled={busy} onClick={()=>disconnect(a.id)}>Disconnect</button></div>}</div>):<div className="muted micro">No accounts connected</div>}

@@ -19,7 +19,15 @@ from `APP_URL` only (never a Host/forwarded header), so it cannot be spoofed.
 | Environment | Exact callback URL to register |
 |---|---|
 | Local dev | `http://localhost:3000/api/oauth/callback` |
-| Production | `https://s2s2s.mitterbergerlab.at/api/oauth/callback` |
+| **Production (LIVE now, 2026-11-28)** | `https://s2s2s.vercel.app/api/oauth/callback` |
+| Production (intended, pending DNS) | `https://s2s2s.mitterbergerlab.at/api/oauth/callback` |
+
+**Current reality:** production `APP_URL` is set to `https://s2s2s.vercel.app`, so the
+live, code-derived callback is the `vercel.app` one above. Register **that** string in
+provider portals today. When the custom domain `s2s2s.mitterbergerlab.at` is verified
+(external DNS at world4you — see `docs/deployment/DOMAIN-AND-DNS.md`), update `APP_URL`
+to it and re-register the callback; providers that lock a single redirect URI will need
+the registration changed, so prefer registering the final domain only once it is live.
 
 Register this **exact** string at each provider portal (both local and production, if
 the portal allows multiple redirect URIs). `APP_URL` must equal the public origin.

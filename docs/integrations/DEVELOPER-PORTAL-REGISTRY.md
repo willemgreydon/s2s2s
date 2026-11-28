@@ -4,20 +4,26 @@ Copy-paste-ready values for registering s2s2s applications at provider developer
 portals. Only the three implemented providers have actionable entries; the rest are
 listed for planning. Do not claim approved partnerships that do not exist.
 
+> **Current verified live URL (2026-11-28):** `https://s2s2s.vercel.app` — this is the
+> origin `APP_URL` points to and the one that serves today. The `s2s2s.mitterbergerlab.at`
+> values below are the **intended** final URLs, pending external DNS at world4you
+> (`docs/deployment/DOMAIN-AND-DNS.md`). Until the domain is live, substitute
+> `https://s2s2s.vercel.app` in every row below when registering a provider app.
+
 ## Shared application facts
 
-| Field | Value |
-|---|---|
-| Product name | s2s2s (Signal to Signal to Signal) |
-| Category | Social Media Automation Engine |
-| Public website | `https://s2s2s.mitterbergerlab.at` |
-| Privacy policy URL | `https://s2s2s.mitterbergerlab.at/privacy` |
-| Terms of service URL | `https://s2s2s.mitterbergerlab.at/terms` |
-| Data deletion URL | `https://s2s2s.mitterbergerlab.at/data-deletion` |
-| Support URL | `https://s2s2s.mitterbergerlab.at/support` |
-| OAuth redirect URI (prod) | `https://s2s2s.mitterbergerlab.at/api/oauth/callback` |
-| OAuth redirect URI (local) | `http://localhost:3000/api/oauth/callback` |
-| Operating status | Private / invitation-only |
+| Field | Value (intended) | Value (live today) |
+|---|---|---|
+| Product name | s2s2s (Signal to Signal to Signal) | same |
+| Category | Social Media Automation Engine | same |
+| Public website | `https://s2s2s.mitterbergerlab.at` | `https://s2s2s.vercel.app` |
+| Privacy policy URL | `https://s2s2s.mitterbergerlab.at/privacy` | `https://s2s2s.vercel.app/privacy` |
+| Terms of service URL | `https://s2s2s.mitterbergerlab.at/terms` | `https://s2s2s.vercel.app/terms` |
+| Data deletion URL | `https://s2s2s.mitterbergerlab.at/data-deletion` | `https://s2s2s.vercel.app/data-deletion` |
+| Support URL | `https://s2s2s.mitterbergerlab.at/support` | `https://s2s2s.vercel.app/support` |
+| OAuth redirect URI (prod) | `https://s2s2s.mitterbergerlab.at/api/oauth/callback` | `https://s2s2s.vercel.app/api/oauth/callback` |
+| OAuth redirect URI (local) | `http://localhost:3000/api/oauth/callback` | same |
+| Operating status | Private / invitation-only | same |
 
 > The legal/public pages are **DRAFT** until the operator identity and contact details
 > are verified (see release blockers in `docs/deployment/RELEASE-CHECKLIST.md`). Portals

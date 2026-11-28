@@ -185,3 +185,21 @@ consumes these.
 - Heartbeat renews once at the dispatch boundary, not continuously mid-call; the lease
   is sized to cover the longest bounded operation instead.
 - Local synthetic throughput only; not a production SLA.
+
+## Multi-stage provider operation journal (Phase 05)
+The Phase-04 attempt history records *efforts*; some providers need several
+external operations per publication (media upload → container → processing →
+publish → verify). `provider_operations` (`lib/server/operations.ts`) makes each
+a durable, resumable unit so a new attempt never repeats a side effect.
+
+- **Stable identity:** `(publication_id, op_key)` is unique; `op_key` is worker-independent, so resume keys on it — not on a process or lease.
+- **Durable intent:** `recordIntent` writes `state='intended'` BEFORE the external call, and only if the caller owns the current publication lease. A resumed attempt that finds the row returns it unchanged (idempotent).
+- **Intermediate evidence:** `setExternalRef` persists the provider's upload session / container / asset id as soon as it is known, so a later attempt discovers the checkpoint instead of recreating it.
+- **Fencing:** every mutation is gated on the Phase-04 publication lease (`lease_owner`+`lease_token`+`status='publishing'`). A stale worker whose lease was superseded cannot overwrite a newer state.
+- **Ambiguity:** an operation whose outcome is unknown is recorded `state='ambiguous', certainty='unknown'` and is never later treated as safe-to-repeat; continuation must verify (provider-specific `inspect` is Phase 07–09).
+
+The real adapters do not yet drive the journal (that is provider-specific Phase
+07–09 work); the durable foundation and its recovery semantics are in place and
+tested (`tests/provider-auth.integration.ts`: durable intent, resume, stale-fence,
+ambiguity, and an end-to-end interrupted upload that reuses its container and
+publishes once).

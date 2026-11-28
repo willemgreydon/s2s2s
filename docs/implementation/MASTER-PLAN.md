@@ -10,7 +10,7 @@ Status legend: `done` · `in-progress` · `planned`.
 | 02 | Identity & Workspace Isolation | **done** |
 | 03 | Content Domain Architecture | **done** |
 | 04 | Reliable Publishing Engine | **done** |
-| 05 | Provider Authorization | planned |
+| 05 | Provider Authorization | **done** |
 | 06 | Media Infrastructure | planned |
 | 07 | Facebook Pages | planned |
 | 08 | Instagram Professional | planned |
@@ -49,11 +49,12 @@ Status legend: `done` · `in-progress` · `planned`.
 - **Deliverables:** migration `0004_publishing_engine` (lease/fencing/heartbeat/retry columns + `cancel_requested_at`; `retry_wait` status; `publication_attempts`, append-only `publication_receipts`, `outbox_events`); fenced atomic claim (`SELECT … FOR UPDATE SKIP LOCKED` + minted lease token); worker identity + recover-then-claim loop + graceful shutdown; evidence-based stale-lease recovery; typed `(code,certainty)` failure taxonomy; bounded persistent retry for provably-safe non-executions only; reconciliation engine + typed provider adapter (`inspect`/`supportsReconcile`); operator cancel (`/api/publications/cancel`) + execution visibility in `/api/state`; **Phase 03 NULL-digest fail-open closed** (byte-level re-hash blocks). Docs: `PUBLISHING-ENGINE.md`, `RUNBOOK-PUBLISHING.md`, `PHASE-04-REPORT.md`.
 - **Acceptance:** **All met** — lease + SKIP LOCKED prevent double-execution (concurrency test); ambiguous/unknown outcomes are never blind-replayed (reconciliation tests, no duplicate send observed); confirmed publications carry a durable receipt; crash recovery is evidence-based. 20 unit + 43 integration tests pass against real Postgres (14 new failure-injection cases); fresh + Phase-03-upgrade migrations verified; publishing kill-switch intact (enforced twice); zero real provider traffic. See `PHASE-04-REPORT.md` and `docs/engineering/PUBLISHING-ENGINE.md`.
 
-## 05 — Provider Authorization
+## 05 — Provider Authorization — **done** (2026-11-28)
 - **Objective:** OAuth hardening, credential storage, account discovery, capability modeling.
 - **Dependencies:** 02.
 - **Deliverables:** RFC 9700-aligned OAuth; encrypted credential store with key versioning + rotation; revocation/deauth callbacks; capability matrix per provider.
 - **Acceptance:** tokens server-only/encrypted/never logged; scopes validated at connect and before scheduling.
+- **Delivered:** typed provider registry; durable single-use/provider-bound OAuth transactions (PKCE where supported); versioned context-bound credential vault + guarded key rotation; grant/account separation + explicit account selection with DB-enforced stable identity and substitution rejection; provider-aware fenced refresh engine; unknown-by-default capability registry; derived connection lifecycle; narrow worker credential resolver; **durable multi-stage provider operation journal** (the Phase-04 handover item); Channels API + minimal UI; `provider.*` audit events. Verified: typecheck/lint/build PASS; **31** unit + **59** integration tests; fresh + Phase-04-upgrade + idempotent migrations; key rotation k1→k2 (0 undecryptable). No real provider traffic. Live provider verification is UNVERIFIED pending operator app setup. See `PHASE-05-REPORT.md`, `docs/engineering/PROVIDER-AUTHORIZATION.md`, `CREDENTIAL-VAULT.md`, `docs/integrations/PROVIDER-SETUP.md`.
 
 ## 06 — Media Infrastructure
 - **Objective:** durable object storage, validation, transforms, signed delivery.

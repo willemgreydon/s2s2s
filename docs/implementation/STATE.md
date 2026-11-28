@@ -2,11 +2,33 @@
 
 > Read this + `MASTER-PLAN.md` before making changes. Keep confirmed facts separate from assumptions.
 
-- **Current phase:** 04 — Reliable Publishing Engine (**done**, verified)
-- **Last completed phase:** 04 — Reliable Publishing Engine
-- **Working branch:** `phase-04-publishing-engine`
+- **Current phase:** 05 — Provider Authorization (**done**, verified; live provider traffic UNVERIFIED by design)
+- **Last completed phase:** 05 — Provider Authorization
+- **Working branch:** `phase-05-provider-authorization`
 - **Date:** 2026-11-28
-- **Next task:** Phase 05 — Provider Authorization (see handover at the bottom)
+- **Next task:** Phase 06 — Media Infrastructure (see handover at the bottom)
+
+## Verified capabilities — Phase 05 (ran and observed this phase)
+- `npm run typecheck` — passes (0 errors).
+- `npm run lint` — passes (0 errors; **7** pre-existing warnings; 0 introduced).
+- `npm test` — **31** unit tests pass (20 prior + 7 credential-vault + 4 registry/PKCE).
+- `npm run test:integration` — **59** pass against real Postgres (43 prior, unchanged + **16 new**): OAuth transaction single-use/replay/expiry/wrong-user/session/provider, concurrent-callback single-winner, discovery→explicit-selection, capability unknown-by-default, account-substitution rejection, vault-sealed resolver, grant-credential refresh (AAD consistency), refresh rotate/unsupported/LOCKED/STALE/ambiguous/invalid-grant, operation-journal durable-intent/resume/stale-fence/ambiguity, and an end-to-end interrupted multi-stage upload that reuses its container and publishes once.
+- `npm run build` — passes; new routes `/api/channels`, `/api/channels/connect`, `/api/channels/discovered`.
+- `npm run db:migrate` — applies `0001`–`0005`; idempotent re-run no-op. **Phase 04 → 05 upgrade:** legacy account preserved; external identity trigger blocks id change; `accounts.status` CHECK added; no credentials fabricated/migrated in SQL.
+- `npm run rotate-keys` — dry-run + execute k1→k2: 7 credentials + 5 account tokens rotated, **0 undecryptable**.
+- **Zero real provider traffic** (deterministic fakes via DI); publishing kill-switch intact.
+
+## Provider authorization (implemented, Phase 05)
+- **Registry:** `lib/shared/providers.ts` (`PROVIDERS`) — secret-free strategy/PKCE/refresh/scope/impl-state; server config in `lib/server/registry.ts`. Future providers represented honestly (NOT_IMPLEMENTED / MANUAL_HANDOFF / ACCESS_REVIEW_REQUIRED); no fake connected accounts.
+- **OAuth transactions:** `provider_authorization_transactions` — durable, single-use, bound to user+session+provider+client-config; state as digest; PKCE verifier sealed (`lib/server/oauth.ts`). PKCE S256 implemented + tested, sent only where documented (none of the three initial providers). Mix-up defense = provider binding + registry endpoints + exact redirect from `APP_URL`.
+- **Credential vault:** `lib/server/vault.ts` — AES-256-GCM, envelope `v2:kid:iv:tag:ct`, AAD bound to `{workspace,provider,category,credentialId,grant,account}`; legacy v1 readable (flagged). Key versioning (`ENCRYPTION_KEY_ID` + `ENCRYPTION_KEYS_PREVIOUS`); guarded, verified, CAS-fenced rotation (`scripts/rotate-keys.ts`). See `docs/engineering/CREDENTIAL-VAULT.md`.
+- **Grants/accounts:** `provider_grants` (authorizing user) + sealed user token in `provider_credentials`; account access tokens stay in `accounts.encrypted_token` (worker-canonical, now v2). Explicit selection via `provider_discovered_accounts`; **stable external identity enforced by a DB trigger**; reconnect substitution rejected.
+- **Refresh engine:** provider-aware; refresh lease + `cred_version` CAS (LOCKED/STALE); ambiguous/invalid-grant → `needs_reauth` (`lib/server/credentials.ts`).
+- **Capabilities:** `provider_capabilities`, unknown-by-default; worker refuses an operation without verified support (accounts with evidence); legacy accounts keep Phase-04 behavior (documented boundary).
+- **Connection lifecycle:** derived in `/api/channels` + UI from status + capability evidence; `accounts.status` is the single worker gate.
+- **Operation journal:** `provider_operations` — durable intent, resume by `op_key`, Phase-04-lease fencing, explicit ambiguity (see `PUBLISHING-ENGINE.md`).
+- **Worker integration:** narrow credential resolver opens the pinned account token via the vault at the dispatch boundary + capability gate; Phase-04 fence/kill-switch preserved.
+- **Docs:** `docs/engineering/PROVIDER-AUTHORIZATION.md`, `CREDENTIAL-VAULT.md`, `docs/integrations/PROVIDER-SETUP.md`, `PHASE-05-REPORT.md`.
 
 ## Verified capabilities — Phase 04 (ran and observed this phase)
 - `npm run typecheck` — passes (0 errors).
@@ -76,8 +98,19 @@ All DB/runtime checks ran against a throwaway local Postgres 16 cluster (no Dock
 - Provider credentials intentionally empty; no live OAuth performed.
 - Docker not available in build env; disposable local Postgres used for all DB verification.
 
-## Phase 05 handover — Provider Authorization
-The execution engine now defines the exact provider surfaces Phase 05 must satisfy.
+## Phase 06 handover — Media Infrastructure
+Phase 05 gives media work the durable + authorization scaffolding it needs.
+- **Operation journal ready for media:** `provider_operations` persists upload-session / container / asset ids keyed by a worker-independent `op_key`; media preparation and upload become resumable operations with explicit ambiguity (no duplicate uploads across attempts). Wire real adapters onto it in Phases 07–09.
+- **Media capability evidence:** `provider_capabilities` already models `media_upload`, `single_image`, `multi_image`, `carousel`, `video`, `short_video`, `stories`, `remote_process` per account (unknown-by-default). Phase 06 should populate/verify these as media support lands.
+- **Provider-accessible delivery:** Instagram requires a public HTTPS image URL (`PUBLIC_MEDIA_BASE_URL` + signed `/api/public/assets/[id]`). Phase 06 replaces local-disk delivery with S3-compatible storage + signed URLs reachable by providers; the digest-pinned asset integrity (Phase 03) and byte-level re-hash preflight (Phase 04) must be preserved.
+- **Credential boundary:** the narrow worker credential resolver (`lib/server/credentials.ts`) is the only token access point; media upload calls must obtain tokens through it, not by reading `accounts.encrypted_token` directly.
+- **Security boundaries:** signed-URL generation stays server-only; no credential ever reaches a media URL or transform log. Legacy assets with NULL/unverifiable digests remain blocked from new publication until remediated.
+- **No authorization deficiency blocks FB/IG/LinkedIn publishing.** Remaining provider gaps (per-provider `inspect`/reconcile, resumable uploads wired into adapters) are Phase 07–09. Do not implement production object storage prematurely.
+
+See `PHASE-05-REPORT.md` §K and `MASTER-PLAN.md` §06.
+
+## Phase 05 handover (delivered) — Provider Authorization
+The execution engine defined the exact provider surfaces Phase 05 satisfied.
 - **Provider execution contract:** `ProviderAdapter` in `lib/server/publisher.ts` — `execute(ctx)`, optional `inspect(ctx)`, `supportsReconcile` (currently `false` for all real providers; **unknown is never defaulted to supported**). Real adapters (`REAL_ADAPTERS`) assert `assertPublishingEnabled()` before any network I/O.
 - **Credential access boundary:** the engine decrypts `accounts.encrypted_token` (via `lib/server/security.decrypt`) only in-process, only at the dispatch boundary, and passes the plaintext token to the adapter in `ctx.token` — never persisted, logged, or placed in attempts/receipts/outbox. Phase 05 must keep this the single decryption point.
 - **Destination identity:** bound to the stable `accounts.id` (composite workspace FK); `provider_account_id` is the provider-side handle. Account `status` gates claiming (`connected`) and recovery flags `needs_reauth`.

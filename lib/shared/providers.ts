@@ -11,6 +11,87 @@ export const CHANNELS = [
 ] as const;
 export type Platform = typeof CHANNELS[number]['id'];
 export const PUBLISHABLE = new Set<string>(['facebook','instagram','linkedin']);
+
+// ── Provider registry (Phase 05) ──────────────────────────────────────────────
+// Typed, centralized, SECRET-FREE provider authorization metadata. Client
+// credentials and endpoints that need validation live server-side in
+// lib/server/registry.ts; this shared file only describes capabilities honestly.
+// See docs/engineering/PROVIDER-AUTHORIZATION.md.
+
+/** Platform-level implementation availability — distinct from per-account capability. */
+export type ProviderImplState =
+  | 'AVAILABLE'               // authorization foundation implemented
+  | 'CONFIGURATION_REQUIRED'  // implemented, but client credentials are not configured
+  | 'DEVELOPMENT_ONLY'
+  | 'ACCESS_REVIEW_REQUIRED'  // needs provider app review before real use
+  | 'NOT_IMPLEMENTED'
+  | 'MANUAL_HANDOFF'          // API disallows our use case; export for manual posting
+  | 'UNSUPPORTED';
+
+export type AuthStrategy = 'meta_facebook_login' | 'linkedin_oidc' | 'none';
+export type RefreshStrategy = 'none' | 'token_exchange' | 'refresh_token' | 'reauth';
+
+export type ProviderDef = {
+  id: string;
+  name: string;
+  strategy: AuthStrategy;
+  implState: ProviderImplState;
+  /** PKCE S256 is only claimed where the provider's documented flow supports it. */
+  pkce: boolean;
+  pkceNote?: string;
+  refresh: RefreshStrategy;
+  revoke: 'supported' | 'unsupported' | 'reauth_only';
+  /** Server-policy scopes requested at authorization (requested ≠ granted). */
+  scopes: string[];
+  accountType: string;
+  /** Does an s2s2s publishing adapter exist (implemented ≠ account-eligible). */
+  publishAdapter: boolean;
+  docs: string;
+  eligibility?: string;
+};
+
+export const PROVIDERS: Record<string, ProviderDef> = {
+  facebook: {
+    id: 'facebook', name: 'Facebook Pages', strategy: 'meta_facebook_login', implState: 'AVAILABLE',
+    pkce: false, pkceNote: 'Meta Facebook Login (server-side, confidential client) does not require/standardize PKCE; protected by state + exact redirect + client secret.',
+    refresh: 'token_exchange', revoke: 'supported',
+    scopes: ['pages_show_list','pages_manage_posts','pages_read_engagement','business_management'],
+    accountType: 'facebook_page', publishAdapter: true,
+    docs: 'https://developers.facebook.com/docs/graph-api/', eligibility: 'Page-level admin authorization; Pages discovered via /me/accounts.',
+  },
+  instagram: {
+    id: 'instagram', name: 'Instagram (Professional)', strategy: 'meta_facebook_login', implState: 'AVAILABLE',
+    pkce: false, pkceNote: 'Discovered through the Facebook Login grant (Instagram API with Facebook Login); same transaction, no separate PKCE.',
+    refresh: 'token_exchange', revoke: 'supported',
+    scopes: ['instagram_basic','instagram_content_publish','pages_show_list'],
+    accountType: 'instagram_professional', publishAdapter: true,
+    docs: 'https://developers.facebook.com/docs/instagram-platform/',
+    eligibility: 'Professional (Business/Creator) account linked to an authorized Page. Personal accounts are not supported by the API.',
+  },
+  linkedin: {
+    id: 'linkedin', name: 'LinkedIn', strategy: 'linkedin_oidc', implState: 'AVAILABLE',
+    pkce: false, pkceNote: 'LinkedIn member authorization-code flow uses a confidential client secret; PKCE is not part of its documented 3-legged flow for this product.',
+    refresh: 'reauth', revoke: 'reauth_only',
+    scopes: ['openid','profile','w_member_social'],
+    accountType: 'linkedin_member', publishAdapter: true,
+    docs: 'https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow',
+    eligibility: 'Member posting (w_member_social). Organization posting needs the Community Management API + app review (not implied by member access). Programmatic refresh tokens are used ONLY if the app is actually granted them.',
+  },
+  threads:   { id: 'threads', name: 'Threads', strategy: 'none', implState: 'NOT_IMPLEMENTED', pkce: false, refresh: 'none', revoke: 'unsupported', scopes: [], accountType: 'threads_profile', publishAdapter: false, docs: 'https://developers.facebook.com/docs/threads/' },
+  youtube:   { id: 'youtube', name: 'YouTube', strategy: 'none', implState: 'NOT_IMPLEMENTED', pkce: false, refresh: 'none', revoke: 'unsupported', scopes: [], accountType: 'youtube_channel', publishAdapter: false, docs: 'https://developers.google.com/youtube/v3' },
+  pinterest: { id: 'pinterest', name: 'Pinterest', strategy: 'none', implState: 'NOT_IMPLEMENTED', pkce: false, refresh: 'none', revoke: 'unsupported', scopes: [], accountType: 'pinterest_board', publishAdapter: false, docs: 'https://developers.pinterest.com/docs/' },
+  x:         { id: 'x', name: 'X', strategy: 'none', implState: 'NOT_IMPLEMENTED', pkce: false, refresh: 'none', revoke: 'unsupported', scopes: [], accountType: 'x_account', publishAdapter: false, docs: 'https://developer.x.com/' },
+  tiktok:    { id: 'tiktok', name: 'TikTok', strategy: 'none', implState: 'MANUAL_HANDOFF', pkce: false, refresh: 'none', revoke: 'unsupported', scopes: [], accountType: 'tiktok_account', publishAdapter: false, docs: 'https://developers.tiktok.com/doc/content-sharing-guidelines/', eligibility: 'Direct Post API eligibility is not available to private/internal utilities; compliant manual handoff only. No browser automation.' },
+  snapchat:  { id: 'snapchat', name: 'Snapchat', strategy: 'none', implState: 'ACCESS_REVIEW_REQUIRED', pkce: false, refresh: 'none', revoke: 'unsupported', scopes: [], accountType: 'snapchat_profile', publishAdapter: false, docs: 'https://developers.snap.com/', eligibility: 'Conditional on Public Profile API eligibility and permissions.' },
+};
+
+/** The capability dimensions an account may (or may not) have evidence for. */
+export const CAPABILITIES = [
+  'text_post','single_image','multi_image','carousel','video','short_video','stories',
+  'link_post','media_upload','remote_process','remote_lookup','reconcile','native_idempotency',
+  'analytics','account_metadata','token_refresh','revocation',
+] as const;
+export type Capability = typeof CAPABILITIES[number];
 export function composeCaption(caption: string, hashtags: string[]) {
   const tags = [...new Set(hashtags.map(h=>h.trim().replace(/^#+/,'')).filter(Boolean))].map(h=>`#${h}`);
   return [caption.trim(),tags.join(' ')].filter(Boolean).join('\n\n');

@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { pool, q, logEvent } from './db';
-import { decrypt, signPublicAsset } from './security';
+import { signPublicAsset } from './security';
+import { openAccountToken, capabilityGate, requiredCapability } from './credentials';
 import { assertPublishingEnabled } from './env';
 import { composeCaption } from '../shared/providers';
 import { type Certainty, type FailureCode, disposition, retryPlan, MAX_ATTEMPTS } from '../shared/execution';
@@ -305,11 +306,19 @@ export async function executePublication(targetId: string, deps: Deps): Promise<
     const assets = await loadAssets(target.revision_id);
     await verifyAssets(assets); // throws ASSET_INTEGRITY_FAILED (also closes the legacy NULL-digest hole)
 
+    // ── Capability gate (Task O): an account with registry evidence may only run
+    //    an operation it has VERIFIED support for. Legacy accounts (no evidence)
+    //    keep Phase-04 behavior — the one documented compatibility boundary. ──
+    const gate = await capabilityGate(target.account_id, requiredCapability(target.provider, assets.length));
+    if (gate?.block) { await settle('blocked', 'UNSUPPORTED_CAPABILITY', 'not_executed', `capability ${gate.state}: ${gate.reason}`); return; }
+
     // ── Dispatch boundary: after this point an external side effect may exist ──
     stageRef.value = 'dispatching';
     if (!(await heartbeat(targetId, deps, deps.leaseMs))) return; // lease lost before dispatch — safe, no call
     await q(`UPDATE publication_attempts SET stage='dispatching' WHERE id=$1`, [attemptId]);
-    const token = decrypt(target.encrypted_token);
+    let token: string;
+    try { token = openAccountToken(target).token; }
+    catch { await settle('needs_reauth', 'AUTHORIZATION_REQUIRED', 'not_executed', 'Account credential could not be opened'); return; }
     const receipt = await adapter.execute({ target, assets, token });
 
     // ── Confirmed success: receipt + state + outbox in ONE transaction ──
@@ -405,7 +414,7 @@ export async function attemptReconcile(targetId: string, deps: Deps): Promise<Re
   const adapter = adapters[target.provider];
   if (!adapter?.supportsReconcile || !adapter.inspect) return 'UNSUPPORTED';
   const assets = await loadAssets(target.revision_id);
-  const token = decrypt(target.encrypted_token);
+  const token = openAccountToken(target).token;
   const result = await adapter.inspect({ target, assets, token });
   if (result === 'inconclusive') return 'INCONCLUSIVE';
   const corr = crypto.randomUUID();

@@ -11,7 +11,8 @@ type Workspace={id:string;name:string;slug:string;role:string};
 type Content={id:string;workspace_id:string;title:string;caption:string;hashtags:string[];status:string;source_path:string|null;created_at:string;
   current_revision_id?:string|null;current_rev_no?:number|null;current_revision_approved?:boolean};
 type Account={id:string;workspace_id:string;provider:string;provider_account_id:string;display_name:string;status:string;expires_at:string|null};
-type Publication={id:string;workspace_id:string;content_id:string;account_id:string;status:string;scheduled_at:string;completed_at:string|null;remote_id:string|null;error_message:string|null;provider:string;account_name:string;title:string};
+type Publication={id:string;workspace_id:string;content_id:string;account_id:string;status:string;scheduled_at:string;completed_at:string|null;remote_id:string|null;error_message:string|null;provider:string;account_name:string;title:string;
+  failure_code?:string|null;attempt_count?:number|null;next_attempt_at?:string|null;cancel_requested_at?:string|null;remote_url?:string|null;evidence_source?:string|null;confirmed_at?:string|null};
 type Event={id:string;workspace_id:string;kind:string;detail:string;created_at:string};
 type Asset={id:string;content_id:string;workspace_id:string;name:string;mime_type:string;bytes:number};
 type Rendition={id:string;preset:string;result_object_id:string|null;width:number|null;height:number|null;format:string|null;job_status:string|null;job_stage:string|null};
@@ -170,6 +171,12 @@ export default function Dashboard(){
   const metrics=[{signal:'S₁',name:'Ingested',value:contents.length,detail:'Content records'},
     {signal:'S₂',name:'Transformed',value:contents.filter(c=>c.status!=='draft').length,detail:'Reviewed / scheduled'},
     {signal:'S₃',name:'Published',value:publications.filter(p=>p.status==='published').length,detail:'Confirmed receipts'}];
+  // Operational cockpit data — every value derives from real state, never fabricated.
+  const pipe=['scheduled','publishing','retry_wait','needs_reconcile','failed','published','blocked','cancelled','needs_reauth']
+    .map(s=>({s,n:publications.filter(p=>p.status===s).length})).filter(x=>x.n>0);
+  const drafts=contents.filter(c=>c.status==='draft');
+  const liveChannels=accounts.filter(a=>a.status!=='disconnected');
+  const execLog=publications.filter(p=>['publishing','published','failed','needs_reconcile','retry_wait'].includes(p.status)).slice(0,7);
   return <div className="app-layout">
     <aside className={'sidebar '+(sidebarOpen?'open':'')}>
       <div className="sidebar-head"><div className="wordmark">s2s2s<span>.</span></div><div className="sidebar-sub">SIGNAL SYSTEM / 001</div></div>
@@ -186,10 +193,21 @@ export default function Dashboard(){
       {notice&&<div className="alert success" role="status"><CheckCircle2 size={18}/>{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss"><X size={16}/></button></div>}
       {view==='overview'&&<>
         <div className="metric-grid">{metrics.map(m=><div className="metric-card" key={m.signal}><div className="signal-prefix">{m.signal}</div><div className="metric-value">{m.value.toLocaleString()}</div><div className="metric-name">{m.name}</div><div className="metric-detail">{m.detail}</div></div>)}</div>
-        <div className="overview-grid"><section className="panel"><div className="panel-head"><h2>Signal activity</h2><span>LAST 7 DAYS</span></div><Chart events={events}/></section>
-          <section className="panel flow-panel"><div className="panel-head"><h2>S1 → S2 → S3</h2><span>THE SIGNAL MODEL</span></div><SignalArtwork small/><div className="flow-labels"><span>SOURCE</span><span>SYNTHESIS</span><span>SOCIAL</span></div><p>Capture intelligence. Engineer content. Orchestrate distribution.</p></section></div>
-        <div className="overview-grid bottom-grid"><section className="panel"><div className="panel-head"><h2>Active signal pipelines</h2><button className="text-button" onClick={()=>changeView('calendar')}>View calendar <ArrowRight size={14}/></button></div>{publications.length?publications.slice(0,6).map(p=><div className="list-row" key={p.id}><div><strong>{p.title}</strong><small>{p.provider} · {df(p.scheduled_at)}</small></div><StatePill value={p.status}/></div>):<Empty title="No active pipelines" body="Connect a channel, approve a draft, then schedule its publication." onAction={()=>changeView('channels')} action="Connect channels"/>}</section>
-          <section className="panel"><div className="panel-head"><h2>Recent signals</h2><span>ACTIVITY LOG</span></div>{events.length?events.slice(0,6).map(e=><div className="list-row" key={e.id}><div><strong>{e.kind}</strong><small>{e.detail}</small></div><time>{df(e.created_at)}</time></div>):<Empty title="The system is ready" body="Import your first content folder to populate the signal stream." onAction={()=>changeView('sources')} action="Explore sources"/>}</section></div>
+        <div className="cockpit-grid">
+          <section className="panel"><div className="panel-head"><h2>Publication pipeline</h2><button className="text-button" onClick={()=>changeView('calendar')}>Calendar <ArrowRight size={14}/></button></div>
+            {pipe.length?<div className="pipeline-stats">{pipe.map(x=><button className="pipe-stat" key={x.s} onClick={()=>changeView('calendar')}><b>{x.n}</b><span className={'pill state-'+x.s}>{x.s.replaceAll('_',' ')}</span></button>)}</div>
+              :<Empty title="No publications yet" body="Approve a draft and schedule it to a connected channel." onAction={()=>changeView('studio')} action="Open studio"/>}</section>
+          <section className="panel"><div className="panel-head"><h2>Review queue</h2>{drafts.length?<button className="text-button" onClick={()=>changeView('review')}>Review <ArrowRight size={14}/></button>:<span>CLEAR</span>}</div>
+            {drafts.length?<><div className="queue-figure">{drafts.length}</div><p className="muted micro" style={{margin:'0 0 14px'}}>awaiting editorial approval</p>{drafts.slice(0,4).map(c=><div className="list-row" key={c.id}><strong>{c.title}</strong><StatePill value={c.status}/></div>)}</>
+              :<Empty title="Review queue is clear" body="Newly ingested or drafted content lands here before scheduling." onAction={()=>changeView('studio')} action="Open studio"/>}</section>
+          <section className="panel"><div className="panel-head"><h2>Channel health</h2><button className="text-button" onClick={()=>changeView('channels')}>Channels <ArrowRight size={14}/></button></div>
+            {liveChannels.length?<>{liveChannels.some(a=>a.status==='needs_reauth')&&<p className="error-text" style={{margin:'0 0 10px'}}>Reauthorization required on {liveChannels.filter(a=>a.status==='needs_reauth').length} channel(s).</p>}{liveChannels.map(a=><div className="connected-row" key={a.id}><div><strong>{a.display_name}</strong><small>{a.provider}{a.expires_at?' · expires '+df(a.expires_at):''}</small></div><StatePill value={a.status}/></div>)}</>
+              :<Empty title="No channels connected" body="Connect a Facebook Page, Instagram or LinkedIn account to publish." onAction={()=>changeView('channels')} action="Connect channels"/>}</section>
+        </div>
+        <div className="overview-grid"><section className="panel"><div className="panel-head"><h2>Execution log</h2><span>ATTEMPTS · RECEIPTS</span></div>
+          {execLog.length?execLog.map(p=><div className="list-row large-row" key={p.id}><div><strong>{p.title}</strong><small>{p.provider} · {p.account_name} · attempt {p.attempt_count??0}{p.failure_code?' · '+p.failure_code:''}</small><small>{p.confirmed_at?'Receipt'+(p.evidence_source?' · '+p.evidence_source:'')+' · '+df(p.confirmed_at):p.next_attempt_at?'Next attempt '+df(p.next_attempt_at):df(p.scheduled_at)}</small>{p.error_message&&<p className="error-text">{p.error_message}</p>}</div><div className="exec-side"><StatePill value={p.status}/>{p.remote_url&&<a className="text-button" href={p.remote_url} target="_blank" rel="noreferrer">Open <ExternalLink size={12}/></a>}</div></div>)
+            :<Empty title="No execution activity yet" body="Once a scheduled publication runs, its attempts and provider receipts appear here." onAction={()=>changeView('calendar')} action="View calendar"/>}</section>
+          <section className="panel"><div className="panel-head"><h2>Signal activity</h2><span>LAST 7 DAYS</span></div><Chart events={events}/></section></div>
       </>}
       {view==='sources'&&<div className="two-col"><section className="panel"><div className="panel-head"><h2>Folder ingestion</h2><span>S₁ / SOURCE</span></div><p className="lead">Turn local folders of captions, hashtags, and creative assets into traceable drafts.</p><div className="path-box"><FolderInput size={18}/><code>content/inbox/{ws?.slug}/</code></div>
         <pre className="code-sample">{`my-campaign/\n├── post.json\n├── caption.md\n├── hashtags.txt\n└── assets/\n    └── cover.jpg`}</pre><p className="muted">The worker can scan every 30 seconds. Unchanged folders are skipped via a content fingerprint.</p><button className="primary" disabled={busy} onClick={importNow}><ArrowDownToLine size={17}/> {busy?'Scanning…':'Import folders now'}</button></section>

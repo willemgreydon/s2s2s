@@ -31,11 +31,28 @@ const securityHeaders = [
   ...(isProd ? [{ key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains' }] : []),
 ];
 
+// Canonical host. The app has ONE trusted origin (APP_URL): OAuth callbacks and
+// the CSRF origin check (lib/server/authz.ts isAllowedOrigin) are exact-matched
+// against it, so state-changing requests served on the *.vercel.app alias would
+// fail those checks. Redirect the default alias to the canonical domain (308).
+// Matches the exact alias host only — the canonical domain and preview URLs pass
+// through, so there is no redirect loop.
+const CANONICAL_HOST = 's2s2s.mitterbergerlab.at';
+const VERCEL_ALIAS_HOST = 's2s2s.vercel.app';
+
 const nextConfig: NextConfig = {
   serverExternalPackages: ['pg'],
   poweredByHeader: false,
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
+  },
+  async redirects() {
+    return [{
+      source: '/:path*',
+      has: [{ type: 'host', value: VERCEL_ALIAS_HOST }],
+      destination: `https://${CANONICAL_HOST}/:path*`,
+      permanent: true,
+    }];
   },
 };
 export default nextConfig;

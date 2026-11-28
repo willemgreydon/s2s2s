@@ -1,135 +1,430 @@
 import { readFile } from 'node:fs/promises';
-import { q, logEvent } from './db';
+import { createHash } from 'node:crypto';
+import type { PoolClient } from 'pg';
+import { pool, q, logEvent } from './db';
 import { decrypt, signPublicAsset } from './security';
 import { assertPublishingEnabled } from './env';
 import { composeCaption } from '../shared/providers';
+import { type Certainty, type FailureCode, disposition, retryPlan, MAX_ATTEMPTS } from '../shared/execution';
 
-type Target={id:string;workspace_id:string;content_id:string;revision_id:string;provider:string;
-  provider_account_id:string;encrypted_token:string;expires_at:string|null;
-  caption:string;hashtags:string[];status:string};
-type Asset={id:string;storage_path:string;mime_type:string;name:string;pinned_digest:string|null;content_digest:string|null};
-export type Receipt={remoteId:string};
-export class ProviderError extends Error { constructor(message:string, public reauth=false) {super(message);} }
-async function parseGraph(response:Response) {
-  const data=await response.json().catch(()=>({}));
-  if (!response.ok || data.error) {
-    const message=(data.error?.message || `Meta HTTP ${response.status}`).toString().slice(0,500);
-    throw new ProviderError(message, response.status===401 || data.error?.code===190);
-  }
-  return data as Record<string,unknown>;
+// ─────────────────────────────────────────────────────────────────────────────
+// Durable publishing execution engine (Phase 04).
+//
+// Every publication is an obligation; every execution has a lease owner; every
+// attempt leaves an immutable attempt row; every confirmed publication has a
+// receipt; every uncertain outcome stays explicit and is NEVER blind-retried.
+//
+// Fail-closed is enforced twice: `deps.enabled` guards the engine, and the REAL
+// provider adapters additionally call assertPublishingEnabled() right before any
+// network I/O — so real provider traffic is impossible without PUBLISHING_ENABLED
+// even if the engine is wired wrong. Tests inject fake adapters + enabled:true;
+// they exercise the engine without touching the env kill-switch (see Task H/DI).
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type Target = {
+  id: string; workspace_id: string; content_id: string; revision_id: string;
+  variant_id: string; approval_id: string; account_id: string; provider: string;
+  provider_account_id: string; encrypted_token: string; expires_at: string | null;
+  caption: string; hashtags: string[]; status: string;
+  attempt_count: number; lease_owner: string | null; lease_token: string | null;
+  cancel_requested_at: string | null; account_status: string; revoked_at: string | null;
+};
+export type Asset = { id: string; storage_path: string; mime_type: string; name: string; pinned_digest: string | null };
+export type Receipt = { remoteId: string; url?: string; providerPublishedAt?: string };
+
+export class ProviderError extends Error {
+  constructor(
+    message: string,
+    public code: FailureCode,
+    public certainty: Certainty,
+    public retryAfterMs?: number,
+  ) { super(message); }
 }
-async function publishFacebook(target:Target, assets:Asset[], token:string):Promise<Receipt> {
-  const version=process.env.META_GRAPH_VERSION || 'v27.0';
-  const base=`https://graph.facebook.com/${version}/${encodeURIComponent(target.provider_account_id)}`;
-  const caption=composeCaption(target.caption,target.hashtags);
-  if (assets.length>1) throw new ProviderError('Facebook adapter supports at most one image');
-  if (!assets.length) {
-    const body=new URLSearchParams({message:caption,access_token:token});
-    const json=await parseGraph(await fetch(`${base}/feed`,{method:'POST',body,signal:AbortSignal.timeout(30000)}));
-    if (typeof json.id!=='string') throw new ProviderError('Meta gave no post ID; reconciliation required');
-    return {remoteId:json.id};
-  }
-  if (!['image/jpeg','image/png'].includes(assets[0].mime_type)) throw new ProviderError('Facebook image must be JPEG or PNG');
-  const form=new FormData();
-  const bytes=await readFile(assets[0].storage_path);
-  form.set('source',new Blob([new Uint8Array(bytes)],{type:assets[0].mime_type}),assets[0].name);
-  form.set('caption',caption);
-  form.set('access_token',token);
-  const json=await parseGraph(await fetch(`${base}/photos`,{method:'POST',body:form,signal:AbortSignal.timeout(60000)}));
-  if (typeof json.post_id!=='string' && typeof json.id!=='string') throw new ProviderError('No Facebook receipt; reconcile manually');
-  return {remoteId:String(json.post_id || json.id)};
+
+export type ExecContext = { target: Target; assets: Asset[]; token: string };
+export type InspectResult = { published: true; receipt: Receipt } | { published: false } | 'inconclusive';
+export interface ProviderAdapter {
+  name: string;
+  supportsReconcile: boolean;               // unknown stays false — never default to supported
+  execute(ctx: ExecContext): Promise<Receipt>;
+  inspect?(ctx: ExecContext): Promise<InspectResult>;
 }
-async function publishLinkedIn(target:Target,assets:Asset[],token:string):Promise<Receipt> {
-  if (assets.length) throw new ProviderError('LinkedIn media requires an upload workflow; text-only supported');
-  const author=target.provider_account_id.startsWith('urn:')?target.provider_account_id:`urn:li:person:${target.provider_account_id}`;
-  const response=await fetch('https://api.linkedin.com/rest/posts',{
-    method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json',
-      'LinkedIn-Version':process.env.LINKEDIN_VERSION||'202609','X-Restli-Protocol-Version':'2.0.0'},
-    body:JSON.stringify({author,commentary:composeCaption(target.caption,target.hashtags),visibility:'PUBLIC',
-      distribution:{feedDistribution:'MAIN_FEED',targetEntities:[],thirdPartyDistributionChannels:[]},lifecycleState:'PUBLISHED',isReshareDisabledByAuthor:false}),
-    signal:AbortSignal.timeout(30000)
+
+export type Deps = { workerId: string; leaseToken: string; enabled: boolean; leaseMs?: number; adapters?: Record<string, ProviderAdapter> };
+
+const DEFAULT_LEASE_MS = 120_000; // > the longest single operation (IG ~90s) — see PUBLISHING-ENGINE.md
+
+// ── Transactional helpers ──────────────────────────────────────────────────────
+async function tx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
+  const c = await pool.connect();
+  try { await c.query('BEGIN'); const r = await fn(c); await c.query('COMMIT'); return r; }
+  catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; }
+  finally { c.release(); }
+}
+async function emitOutbox(c: PoolClient, ws: string, type: string, aggregateId: string, correlationId: string, payload: Record<string, unknown>) {
+  await c.query(
+    `INSERT INTO outbox_events(id,workspace_id,aggregate_id,type,correlation_id,payload) VALUES($1,$2,$3,$4,$5,$6)`,
+    [crypto.randomUUID(), ws, aggregateId, type, correlationId, JSON.stringify(payload)]);
+}
+/** Fenced authoritative write: only the current valid lease owner may transition
+ *  a publishing row. Returns true iff this worker still owns the lease (EXEC-03). */
+async function fencedUpdate(c: PoolClient, targetId: string, deps: Deps, set: string, params: unknown[]): Promise<boolean> {
+  const r = await c.query(
+    `UPDATE publication_targets SET ${set} WHERE id=$1 AND lease_owner=$2 AND lease_token=$3 AND status='publishing'`,
+    [targetId, deps.workerId, deps.leaseToken, ...params]);
+  return (r.rowCount ?? 0) > 0;
+}
+
+// ── Pure byte-level asset integrity (fixes the Phase 03 NULL-digest fail-open) ──
+async function verifyAssets(assets: Asset[]): Promise<void> {
+  for (const a of assets) {
+    // A required media asset with a missing/invalid/unverifiable digest MUST block
+    // a NEW external publication (Task I). No digest = not verifiable = refuse.
+    if (!a.pinned_digest || !/^[a-f0-9]{64}$/.test(a.pinned_digest))
+      throw new ProviderError(`Asset ${a.name} has no verifiable pinned digest; reconcile media before publishing`, 'ASSET_INTEGRITY_FAILED', 'not_executed');
+    let bytes: Buffer;
+    try { bytes = await readFile(a.storage_path); }
+    catch { throw new ProviderError(`Asset ${a.name} bytes are missing or unreadable`, 'ASSET_INTEGRITY_FAILED', 'not_executed'); }
+    const actual = createHash('sha256').update(bytes).digest('hex');
+    if (actual !== a.pinned_digest)
+      throw new ProviderError(`Asset ${a.name} bytes changed since approval (digest mismatch)`, 'ASSET_INTEGRITY_FAILED', 'not_executed');
+  }
+}
+
+// ── Real provider adapters (network boundary; env kill-switch enforced here) ────
+async function parseGraph(response: Response, certainty: Certainty) {
+  const data = await response.json().catch(() => ({} as Record<string, unknown>));
+  const err = (data as { error?: { message?: string; code?: number } }).error;
+  if (!response.ok || err) {
+    const message = (err?.message || `Meta HTTP ${response.status}`).toString().slice(0, 300);
+    if (response.status === 401 || err?.code === 190) throw new ProviderError(message, 'AUTHORIZATION_REQUIRED', 'not_executed');
+    if (response.status === 429) throw new ProviderError(message, 'RATE_LIMITED', 'not_executed');
+    if (response.status >= 500) throw new ProviderError(message, 'PROVIDER_UNAVAILABLE', certainty);
+    throw new ProviderError(message, 'VALIDATION_FAILED', 'not_executed');
+  }
+  return data as Record<string, unknown>;
+}
+function metaFetch(url: string, init: RequestInit, certainty: Certainty) {
+  return fetch(url, init).then(r => parseGraph(r, certainty)).catch(e => {
+    if (e instanceof ProviderError) throw e;
+    // A thrown fetch (reset/timeout) AFTER a request was dispatched is ambiguous.
+    const timeout = (e as Error)?.name === 'TimeoutError' || /abort/i.test(String((e as Error)?.message));
+    throw new ProviderError(`network: ${String((e as Error)?.message).slice(0, 200)}`, timeout ? 'TIMEOUT' : 'NETWORK_ERROR', certainty);
   });
-  if (!response.ok) throw new ProviderError(`LinkedIn HTTP ${response.status}: ${(await response.text()).slice(0,350)}`,response.status===401);
-  const id=response.headers.get('x-restli-id');
-  if (!id) throw new ProviderError('LinkedIn returned no X-RestLi-Id; manual reconciliation required');
-  return {remoteId:id};
 }
-async function publishInstagram(target:Target,assets:Asset[],token:string):Promise<Receipt> {
-  if (assets.length!==1 || !['image/jpeg','image/png'].includes(assets[0].mime_type))
-    throw new ProviderError('Instagram adapter requires exactly one JPEG/PNG image');
-  const publicBase=process.env.PUBLIC_MEDIA_BASE_URL;
-  if (!publicBase || !publicBase.startsWith('https://'))
-    throw new ProviderError('Instagram requires PUBLIC_MEDIA_BASE_URL at a publicly reachable HTTPS domain');
-  const expires=Math.floor(Date.now()/1000)+3600;
-  const asset=assets[0];
-  const imageUrl=`${publicBase.replace(/\/$/,'')}/api/public/assets/${asset.id}?expires=${expires}&signature=${signPublicAsset(asset.id,expires)}`;
-  const version=process.env.META_GRAPH_VERSION || 'v27.0';
-  const base=`https://graph.facebook.com/${version}`;
-  const form=new URLSearchParams({image_url:imageUrl,caption:composeCaption(target.caption,target.hashtags),access_token:token});
-  const created=await parseGraph(await fetch(`${base}/${encodeURIComponent(target.provider_account_id)}/media`,
-    {method:'POST',body:form,signal:AbortSignal.timeout(30000)}));
-  const containerId=created.id;
-  if (typeof containerId!=='string') throw new ProviderError('Instagram did not return media container ID');
-  let ready=false;
-  for (let attempt=0;attempt<12;attempt++) {
-    await new Promise(r=>setTimeout(r,3000));
-    const query=new URLSearchParams({fields:'status_code',access_token:token});
-    const status=await parseGraph(await fetch(`${base}/${encodeURIComponent(containerId)}?${query}`,
-      {signal:AbortSignal.timeout(15000)}));
-    if (status.status_code==='FINISHED') {ready=true;break;}
-    if (status.status_code==='ERROR' || status.status_code==='EXPIRED')
-      throw new ProviderError(`Instagram media processing: ${status.status_code}`);
-  }
-  if (!ready) throw new ProviderError(`Container ${containerId} not ready. Manual reconciliation before retry.`);
-  const result=await parseGraph(await fetch(`${base}/${encodeURIComponent(target.provider_account_id)}/media_publish`,{
-    method:'POST',body:new URLSearchParams({creation_id:containerId,access_token:token}),signal:AbortSignal.timeout(30000)
-  }));
-  if (typeof result.id!=='string') throw new ProviderError('Instagram provided no publication ID; reconcile manually');
-  return {remoteId:result.id};
+const facebookAdapter: ProviderAdapter = {
+  name: 'facebook', supportsReconcile: false,
+  async execute({ target, assets, token }) {
+    assertPublishingEnabled();
+    const version = process.env.META_GRAPH_VERSION || 'v27.0';
+    const base = `https://graph.facebook.com/${version}/${encodeURIComponent(target.provider_account_id)}`;
+    const caption = composeCaption(target.caption, target.hashtags);
+    if (assets.length > 1) throw new ProviderError('Facebook adapter supports at most one image', 'UNSUPPORTED_CAPABILITY', 'not_executed');
+    if (!assets.length) {
+      const json = await metaFetch(`${base}/feed`, { method: 'POST', body: new URLSearchParams({ message: caption, access_token: token }), signal: AbortSignal.timeout(30000) }, 'unknown');
+      if (typeof json.id !== 'string') throw new ProviderError('Meta returned no post id', 'RESPONSE_INVALID', 'unknown');
+      return { remoteId: json.id };
+    }
+    if (!['image/jpeg', 'image/png'].includes(assets[0].mime_type)) throw new ProviderError('Facebook image must be JPEG or PNG', 'UNSUPPORTED_CAPABILITY', 'not_executed');
+    const form = new FormData();
+    form.set('source', new Blob([new Uint8Array(await readFile(assets[0].storage_path))], { type: assets[0].mime_type }), assets[0].name);
+    form.set('caption', caption); form.set('access_token', token);
+    const json = await metaFetch(`${base}/photos`, { method: 'POST', body: form, signal: AbortSignal.timeout(60000) }, 'unknown');
+    if (typeof json.post_id !== 'string' && typeof json.id !== 'string') throw new ProviderError('No Facebook receipt', 'RESPONSE_INVALID', 'unknown');
+    return { remoteId: String(json.post_id || json.id) };
+  },
+};
+const linkedinAdapter: ProviderAdapter = {
+  name: 'linkedin', supportsReconcile: false,
+  async execute({ target, assets, token }) {
+    assertPublishingEnabled();
+    if (assets.length) throw new ProviderError('LinkedIn media requires an upload workflow; text-only supported', 'UNSUPPORTED_CAPABILITY', 'not_executed');
+    const author = target.provider_account_id.startsWith('urn:') ? target.provider_account_id : `urn:li:person:${target.provider_account_id}`;
+    let response: Response;
+    try {
+      response = await fetch('https://api.linkedin.com/rest/posts', {
+        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json',
+          'LinkedIn-Version': process.env.LINKEDIN_VERSION || '202609', 'X-Restli-Protocol-Version': '2.0.0' },
+        body: JSON.stringify({ author, commentary: composeCaption(target.caption, target.hashtags), visibility: 'PUBLIC',
+          distribution: { feedDistribution: 'MAIN_FEED', targetEntities: [], thirdPartyDistributionChannels: [] }, lifecycleState: 'PUBLISHED', isReshareDisabledByAuthor: false }),
+        signal: AbortSignal.timeout(30000),
+      });
+    } catch (e) {
+      const timeout = (e as Error)?.name === 'TimeoutError';
+      throw new ProviderError(`network: ${String((e as Error)?.message).slice(0, 200)}`, timeout ? 'TIMEOUT' : 'NETWORK_ERROR', 'unknown');
+    }
+    if (!response.ok) {
+      const code: FailureCode = response.status === 401 ? 'AUTHORIZATION_REQUIRED' : response.status === 429 ? 'RATE_LIMITED' : response.status >= 500 ? 'PROVIDER_UNAVAILABLE' : 'VALIDATION_FAILED';
+      throw new ProviderError(`LinkedIn HTTP ${response.status}: ${(await response.text()).slice(0, 250)}`, code, code === 'PROVIDER_UNAVAILABLE' ? 'unknown' : 'not_executed');
+    }
+    const id = response.headers.get('x-restli-id');
+    if (!id) throw new ProviderError('LinkedIn returned no X-RestLi-Id', 'RESPONSE_INVALID', 'unknown');
+    return { remoteId: id };
+  },
+};
+const instagramAdapter: ProviderAdapter = {
+  name: 'instagram', supportsReconcile: false,
+  async execute({ target, assets, token }) {
+    assertPublishingEnabled();
+    if (assets.length !== 1 || !['image/jpeg', 'image/png'].includes(assets[0].mime_type))
+      throw new ProviderError('Instagram adapter requires exactly one JPEG/PNG image', 'UNSUPPORTED_CAPABILITY', 'not_executed');
+    const publicBase = process.env.PUBLIC_MEDIA_BASE_URL;
+    if (!publicBase || !publicBase.startsWith('https://'))
+      throw new ProviderError('Instagram requires PUBLIC_MEDIA_BASE_URL (public HTTPS)', 'UNSUPPORTED_CAPABILITY', 'not_executed');
+    const expires = Math.floor(Date.now() / 1000) + 3600;
+    const asset = assets[0];
+    const imageUrl = `${publicBase.replace(/\/$/, '')}/api/public/assets/${asset.id}?expires=${expires}&signature=${signPublicAsset(asset.id, expires)}`;
+    const version = process.env.META_GRAPH_VERSION || 'v27.0';
+    const base = `https://graph.facebook.com/${version}`;
+    const created = await metaFetch(`${base}/${encodeURIComponent(target.provider_account_id)}/media`,
+      { method: 'POST', body: new URLSearchParams({ image_url: imageUrl, caption: composeCaption(target.caption, target.hashtags), access_token: token }), signal: AbortSignal.timeout(30000) }, 'not_executed');
+    const containerId = created.id;
+    if (typeof containerId !== 'string') throw new ProviderError('Instagram did not return a media container id', 'RESPONSE_INVALID', 'not_executed');
+    let ready = false;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      await new Promise(r => setTimeout(r, 3000));
+      const status = await metaFetch(`${base}/${encodeURIComponent(containerId)}?${new URLSearchParams({ fields: 'status_code', access_token: token })}`, { signal: AbortSignal.timeout(15000) }, 'not_executed');
+      if (status.status_code === 'FINISHED') { ready = true; break; }
+      if (status.status_code === 'ERROR' || status.status_code === 'EXPIRED') throw new ProviderError(`Instagram media processing: ${status.status_code}`, 'VALIDATION_FAILED', 'not_executed');
+    }
+    if (!ready) throw new ProviderError(`Container ${containerId} not ready`, 'OPERATION_AMBIGUOUS', 'unknown');
+    const result = await metaFetch(`${base}/${encodeURIComponent(target.provider_account_id)}/media_publish`,
+      { method: 'POST', body: new URLSearchParams({ creation_id: containerId, access_token: token }), signal: AbortSignal.timeout(30000) }, 'unknown');
+    if (typeof result.id !== 'string') throw new ProviderError('Instagram provided no publication id', 'RESPONSE_INVALID', 'unknown');
+    return { remoteId: result.id };
+  },
+};
+export const REAL_ADAPTERS: Record<string, ProviderAdapter> = { facebook: facebookAdapter, instagram: instagramAdapter, linkedin: linkedinAdapter };
+
+// ── Loading + fencing primitives ────────────────────────────────────────────────
+const SELECT_TARGET = `SELECT p.id,p.workspace_id,p.content_id,p.revision_id,p.variant_id,p.approval_id,p.account_id,
+    a.provider,a.provider_account_id,a.encrypted_token,a.expires_at,a.status AS account_status,
+    COALESCE(v.caption_override,r.caption) AS caption,COALESCE(v.hashtags_override,r.hashtags) AS hashtags,
+    p.status,p.attempt_count,p.lease_owner,p.lease_token,p.cancel_requested_at,d.revoked_at
+  FROM publication_targets p
+  JOIN accounts a ON a.id=p.account_id AND a.workspace_id=p.workspace_id
+  JOIN content_revisions r ON r.id=p.revision_id AND r.workspace_id=p.workspace_id
+  JOIN content_variants v ON v.id=p.variant_id AND v.workspace_id=p.workspace_id
+  JOIN approval_decisions d ON d.id=p.approval_id AND d.workspace_id=p.workspace_id
+  WHERE p.id=$1`;
+
+async function loadAssets(revisionId: string): Promise<Asset[]> {
+  return (await q<Asset>(`SELECT a.id,a.storage_path,a.mime_type,a.name,ra.digest AS pinned_digest
+    FROM revision_assets ra JOIN assets a ON a.id=ra.asset_id WHERE ra.revision_id=$1 ORDER BY ra.position`, [revisionId])).rows;
 }
-export async function executePublication(targetId:string) {
-  // Fail-closed gate: refuse before any DB read, token decrypt or provider call.
-  assertPublishingEnabled();
-  // Resolve the DETERMINISTIC, approval-bound artifact: payload from the pinned
-  // immutable variant (overrides) / revision snapshot — never live content
-  // (INV-06). Assets are the revision's pinned, ordered references (INV-07).
-  const targetRes=await q<Target>(`SELECT p.id,p.workspace_id,p.content_id,p.revision_id,a.provider,a.provider_account_id,a.encrypted_token,
-    a.expires_at,COALESCE(v.caption_override,r.caption) AS caption,COALESCE(v.hashtags_override,r.hashtags) AS hashtags,p.status
-    FROM publication_targets p
-    JOIN accounts a ON a.id=p.account_id AND a.workspace_id=p.workspace_id
-    JOIN content_revisions r ON r.id=p.revision_id AND r.workspace_id=p.workspace_id
-    JOIN content_variants v ON v.id=p.variant_id AND v.workspace_id=p.workspace_id WHERE p.id=$1`,[targetId]);
-  const target=targetRes.rows[0];
-  if (!target || target.status!=='publishing') throw new Error('Publication not claimed');
-  const assets=(await q<Asset>(`SELECT a.id,a.storage_path,a.mime_type,a.name,ra.digest AS pinned_digest,a.content_digest
-    FROM revision_assets ra JOIN assets a ON a.id=ra.asset_id WHERE ra.revision_id=$1 ORDER BY ra.position`,[target.revision_id])).rows;
+
+/**
+ * Atomically claim ONE due, fully-bound, approved, uncanceled publication and
+ * mint a fresh lease (owner + fencing token + expiry). SELECT … FOR UPDATE SKIP
+ * LOCKED guarantees at most one worker claims a given row (EXEC-02). Returns the
+ * lease the caller must present on every subsequent write, or null if none due.
+ */
+export async function claimDue(workerId: string, leaseMs = DEFAULT_LEASE_MS): Promise<{ id: string; leaseToken: string; attemptNo: number } | null> {
+  const r = await q<{ id: string; lease_token: string; attempt_count: number }>(
+    `UPDATE publication_targets p SET
+       status='publishing', attempted_at=now(), lease_owner=$1, lease_token=gen_random_uuid(),
+       lease_expires_at=now() + make_interval(secs => $2::float/1000.0), heartbeat_at=now(),
+       attempt_count=p.attempt_count+1, stage='preflight', next_attempt_at=NULL
+     WHERE p.id = (
+       SELECT t.id FROM publication_targets t
+         JOIN accounts a ON a.id=t.account_id AND a.workspace_id=t.workspace_id
+         JOIN approval_decisions d ON d.id=t.approval_id AND d.workspace_id=t.workspace_id
+       WHERE t.status IN ('scheduled','retry_wait') AND t.scheduled_at<=now()
+         AND (t.next_attempt_at IS NULL OR t.next_attempt_at<=now())
+         AND t.cancel_requested_at IS NULL
+         AND t.revision_id IS NOT NULL AND t.variant_id IS NOT NULL AND t.approval_id IS NOT NULL
+         AND d.revoked_at IS NULL AND a.status='connected'
+       ORDER BY t.scheduled_at, t.id
+       FOR UPDATE OF t SKIP LOCKED LIMIT 1)
+     RETURNING p.id, p.lease_token, p.attempt_count`,
+    [workerId, leaseMs]);
+  const row = r.rows[0];
+  return row ? { id: row.id, leaseToken: row.lease_token, attemptNo: row.attempt_count } : null;
+}
+
+/** Renew this worker's lease during a long operation (fenced). */
+export async function heartbeat(targetId: string, deps: Deps, leaseMs = DEFAULT_LEASE_MS): Promise<boolean> {
+  const r = await q(`UPDATE publication_targets SET heartbeat_at=now(), lease_expires_at=now() + make_interval(secs => $4::float/1000.0)
+     WHERE id=$1 AND lease_owner=$2 AND lease_token=$3 AND status='publishing'`,
+    [targetId, deps.workerId, deps.leaseToken, leaseMs]);
+  return (r.rowCount ?? 0) > 0;
+}
+
+// ── The execution entrypoint ─────────────────────────────────────────────────────
+/**
+ * Execute a claimed publication. The caller (worker or test harness) owns the
+ * lease returned by claimDue and passes it in `deps`. Side effects are bounded by
+ * provider timeouts; every outcome is persisted as an attempt + a state
+ * transition in one transaction, with a receipt on confirmed success.
+ */
+export async function executePublication(targetId: string, deps: Deps): Promise<void> {
+  if (deps.enabled !== true)
+    throw new Error('PUBLISHING_DISABLED: engine refused (deps.enabled must be true; the worker derives this from PUBLISHING_ENABLED)');
+  const adapters = deps.adapters ?? REAL_ADAPTERS;
+  const target = (await q<Target>(SELECT_TARGET, [targetId])).rows[0];
+  if (!target) throw new Error('Publication not found');
+  if (target.status !== 'publishing' || target.lease_owner !== deps.workerId || target.lease_token !== deps.leaseToken)
+    return; // lease lost or not ours — abort silently without side effects (EXEC-03)
+
+  const attemptNo = target.attempt_count;
+  const correlationId = crypto.randomUUID();
+  const attemptId = crypto.randomUUID();
+  await q(`INSERT INTO publication_attempts(id,workspace_id,target_id,attempt_no,worker_id,lease_token,stage,correlation_id)
+           VALUES($1,$2,$3,$4,$5,$6,'preflight',$7)`,
+    [attemptId, target.workspace_id, targetId, attemptNo, deps.workerId, deps.leaseToken, correlationId]);
+
+  const stageRef = { value: 'preflight' };
+  // Terminal/non-runnable transition in one tx: attempt outcome + state + outbox.
+  const settle = async (status: string, code: FailureCode | null, certainty: Certainty | null, detail: string, nextAt?: number | null) => {
+    await tx(async c => {
+      const owns = await fencedUpdate(c, targetId, deps,
+        `status=$4,failure_code=$5,error_message=$6,completed_at=now(),stage=$7,next_attempt_at=$8`,
+        [status, code, detail.slice(0, 700), stageRef.value, nextAt ? new Date(nextAt).toISOString() : null]);
+      if (!owns) return; // superseded — the newer owner is authoritative
+      await c.query(`UPDATE publication_attempts SET outcome=$2,failure_code=$3,certainty=$4,detail=$5,completed_at=now(),stage=$6 WHERE id=$1`,
+        [attemptId, status, code, certainty, detail.slice(0, 700), stageRef.value]);
+      await emitOutbox(c, target.workspace_id, status === 'blocked' ? 'publication.blocked' : status === 'retry_wait' ? 'publication.retry.scheduled' : status === 'needs_reconcile' ? 'publication.reconciliation.required' : 'publication.failed',
+        targetId, correlationId, { provider: target.provider, code, certainty, attemptNo });
+      if (status === 'needs_reauth')
+        await c.query(`UPDATE accounts SET status='needs_reauth' WHERE id=$1 AND workspace_id=$2`, [target.account_id, target.workspace_id]);
+    });
+    await logEvent(target.workspace_id, 'publication.failed', `${target.provider}: ${status}${code ? ` (${code})` : ''}`, targetId).catch(() => {});
+  };
+
   try {
-    // Fail-closed media integrity: refuse to publish an approved artifact whose
-    // asset bytes no longer match what was pinned at revision time (INV-07).
-    for (const a of assets)
-      if (a.pinned_digest && a.content_digest && a.pinned_digest!==a.content_digest)
-        throw new ProviderError(`Asset ${a.name} changed since approval; reconcile before publishing`);
-    if (target.expires_at && new Date(target.expires_at).getTime()<=Date.now())
-      throw new ProviderError('Connection token expired; reconnect account',true);
-    const token=decrypt(target.encrypted_token);
-    const result=target.provider==='facebook'?await publishFacebook(target,assets,token):
-      target.provider==='instagram'?await publishInstagram(target,assets,token):
-      target.provider==='linkedin'?await publishLinkedIn(target,assets,token):
-      (()=>{throw new ProviderError('Provider not implemented')})();
-    await q(`UPDATE publication_targets SET status='published',completed_at=now(),remote_id=$2,error_message=NULL WHERE id=$1`,
-      [targetId,result.remoteId]);
-    await logEvent(target.workspace_id,'publication.published',`${target.provider}: ${result.remoteId}`,targetId);
-    const pending=await q(`SELECT 1 FROM publication_targets WHERE content_id=$1 AND status<>'published' LIMIT 1`,[target.content_id]);
-    if (pending.rowCount===0) await q('UPDATE content SET status=\'published\' WHERE id=$1',[target.content_id]);
-  } catch(e) {
-    const err=e instanceof Error?e:new Error(String(e));
-    const reauth=e instanceof ProviderError && e.reauth;
-    // Any unknown network outcome might have published. Never automatically replay this job.
-    const status=reauth?'needs_reauth': e instanceof ProviderError && /requires|supports|must be|not implemented/i.test(err.message)?'failed':'needs_reconcile';
-    await q('UPDATE publication_targets SET status=$2,error_message=$3,completed_at=now() WHERE id=$1',
-      [targetId,status,err.message.slice(0,700)]);
-    await logEvent(target.workspace_id,'publication.failed',`${target.provider}: ${status}: ${err.message.slice(0,250)}`,targetId);
-    if(reauth) await q('UPDATE accounts SET status=\'needs_reauth\' WHERE workspace_id=$1 AND provider=$2 AND provider_account_id=$3',
-      [target.workspace_id,target.provider,target.provider_account_id]);
+    // ── Preflight (centralized; repeated here, not trusted from schedule time) ──
+    if (target.cancel_requested_at) { // caught before any dispatch → clean cancel
+      await settle('canceled', 'CANCELED', 'not_executed', 'Canceled before dispatch');
+      return;
+    }
+    if (target.revoked_at) { await settle('blocked', 'APPROVAL_INVALID', 'not_executed', 'Approval revoked before dispatch'); return; }
+    if (target.account_status !== 'connected') { await settle('needs_reauth', 'AUTHORIZATION_REQUIRED', 'not_executed', `Account ${target.account_status}`); return; }
+    if (target.expires_at && new Date(target.expires_at).getTime() <= Date.now()) { await settle('needs_reauth', 'AUTHORIZATION_REQUIRED', 'not_executed', 'Connection token expired'); return; }
+    const adapter = adapters[target.provider];
+    if (!adapter) { await settle('failed', 'UNSUPPORTED_CAPABILITY', 'not_executed', `No adapter for ${target.provider}`); return; }
+    const assets = await loadAssets(target.revision_id);
+    await verifyAssets(assets); // throws ASSET_INTEGRITY_FAILED (also closes the legacy NULL-digest hole)
+
+    // ── Dispatch boundary: after this point an external side effect may exist ──
+    stageRef.value = 'dispatching';
+    if (!(await heartbeat(targetId, deps, deps.leaseMs))) return; // lease lost before dispatch — safe, no call
+    await q(`UPDATE publication_attempts SET stage='dispatching' WHERE id=$1`, [attemptId]);
+    const token = decrypt(target.encrypted_token);
+    const receipt = await adapter.execute({ target, assets, token });
+
+    // ── Confirmed success: receipt + state + outbox in ONE transaction ──
+    stageRef.value = 'done';
+    const committed = await tx(async c => {
+      const owns = await fencedUpdate(c, targetId, deps, `status='published',completed_at=now(),remote_id=$4,error_message=NULL,stage='done',failure_code=NULL`, [receipt.remoteId]);
+      if (!owns) return false; // lease lost after a confirmed external publish — a recovery pass will reconcile from the receipt we skip here
+      await c.query(`INSERT INTO publication_receipts(id,workspace_id,target_id,attempt_id,provider,account_id,remote_id,remote_url,evidence_source,provider_published_at)
+                     VALUES($1,$2,$3,$4,$5,$6,$7,$8,'provider_confirmed',$9) ON CONFLICT (target_id) DO NOTHING`,
+        [crypto.randomUUID(), target.workspace_id, targetId, attemptId, target.provider, target.account_id, receipt.remoteId, receipt.url ?? null, receipt.providerPublishedAt ?? null]);
+      await c.query(`UPDATE publication_attempts SET outcome='published',stage='done',completed_at=now() WHERE id=$1`, [attemptId]);
+      await emitOutbox(c, target.workspace_id, 'publication.published', targetId, correlationId, { provider: target.provider, remoteId: receipt.remoteId, attemptNo });
+      const pending = await c.query(`SELECT 1 FROM publication_targets WHERE content_id=$1 AND status<>'published' LIMIT 1`, [target.content_id]);
+      if (pending.rowCount === 0) await c.query(`UPDATE content SET status='published' WHERE id=$1`, [target.content_id]);
+      return true;
+    });
+    if (committed) await logEvent(target.workspace_id, 'publication.published', `${target.provider}: ${receipt.remoteId}`, targetId).catch(() => {});
+  } catch (e) {
+    const code: FailureCode = e instanceof ProviderError ? e.code : 'INTERNAL_ERROR';
+    const certainty: Certainty = e instanceof ProviderError ? e.certainty : (stageRef.value === 'dispatching' ? 'unknown' : 'not_executed');
+    const disp = disposition(code, certainty);
+    const msg = e instanceof Error ? e.message : String(e);
+    let nextAt: number | null = null;
+    if (disp === 'retry_wait') {
+      const plan = retryPlan(attemptNo, { retryAfterMs: e instanceof ProviderError ? e.retryAfterMs : undefined });
+      if (plan.retry) nextAt = plan.nextAt!;
+      else { await settle('failed', code, certainty, `Retries exhausted after ${attemptNo} attempts: ${msg}`); return; }
+    }
+    await settle(disp, code, certainty, msg, nextAt);
   }
+}
+
+// ── Stale-lease recovery (Task M) ───────────────────────────────────────────────
+/**
+ * Recover publications abandoned by a dead/slow worker: a 'publishing' row whose
+ * lease has expired. Concurrency-safe — the grab UPDATE is fenced on the expired
+ * lease so at most one recovery worker takes each row. The recovery decision is
+ * driven by DURABLE evidence (receipt + last attempt stage), never a guess:
+ *   • receipt present               → finalize 'published' (Case E)
+ *   • last attempt reached dispatch → 'needs_reconcile' — dispatch may have
+ *                                     published; NEVER auto-republish (Case D)
+ *   • only preflight reached        → re-eligible 'retry_wait' now (Cases A/B)
+ * Returns the number of rows recovered.
+ */
+export async function recoverStaleLeases(workerId: string, leaseMs = DEFAULT_LEASE_MS, limit = 10): Promise<number> {
+  const stale = (await q<{ id: string }>(
+    `SELECT id FROM publication_targets WHERE status='publishing' AND lease_expires_at < now()
+     ORDER BY lease_expires_at LIMIT $1`, [limit])).rows;
+  let recovered = 0;
+  for (const { id } of stale) {
+    const grabbed = await tx(async c => {
+      const g = await c.query<{ workspace_id: string; attempt_count: number }>(
+        `UPDATE publication_targets SET lease_owner=$2, lease_token=gen_random_uuid(),
+           lease_expires_at=now() + make_interval(secs => $3::float/1000.0)
+         WHERE id=$1 AND status='publishing' AND lease_expires_at < now()
+         RETURNING workspace_id, attempt_count`, [id, workerId, leaseMs]);
+      const row = g.rows[0];
+      if (!row) return false; // a live owner or another recovery worker took it
+      const hasReceipt = (await c.query(`SELECT 1 FROM publication_receipts WHERE target_id=$1`, [id])).rowCount! > 0;
+      const last = (await c.query<{ stage: string }>(`SELECT stage FROM publication_attempts WHERE target_id=$1 ORDER BY attempt_no DESC LIMIT 1`, [id])).rows[0];
+      await c.query(`UPDATE publication_attempts SET outcome='lease_lost',completed_at=now() WHERE target_id=$1 AND outcome IS NULL`, [id]);
+      let status: string, type: string;
+      if (hasReceipt) { status = 'published'; type = 'publication.published'; await c.query(`UPDATE publication_targets SET status='published',completed_at=now() WHERE id=$1`, [id]); }
+      else if (last && ['dispatching', 'verifying', 'done'].includes(last.stage)) {
+        status = 'needs_reconcile'; type = 'publication.reconciliation.required';
+        await c.query(`UPDATE publication_targets SET status='needs_reconcile',error_message='Worker lost after dispatch; outcome unknown — reconcile before retry' WHERE id=$1`, [id]);
+      } else {
+        status = row.attempt_count >= MAX_ATTEMPTS ? 'needs_reconcile' : 'retry_wait';
+        type = status === 'retry_wait' ? 'publication.retry.scheduled' : 'publication.reconciliation.required';
+        await c.query(`UPDATE publication_targets SET status=$2,next_attempt_at=now(),lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL WHERE id=$1`, [id, status]);
+      }
+      await emitOutbox(c, row.workspace_id, 'worker.lease.expired', id, crypto.randomUUID(), { recoveredBy: workerId, resolvedTo: status });
+      await emitOutbox(c, row.workspace_id, type, id, crypto.randomUUID(), { via: 'recovery' });
+      return true;
+    });
+    if (grabbed) recovered++;
+  }
+  return recovered;
+}
+
+// ── Reconciliation (Task L) ──────────────────────────────────────────────────────
+export type ReconcileOutcome = 'CONFIRMED_PUBLISHED' | 'CONFIRMED_NOT_EXECUTED' | 'INCONCLUSIVE' | 'UNSUPPORTED';
+/**
+ * Determine the real outcome of an uncertain ('needs_reconcile') publication via
+ * the provider's inspect capability. This is NOT another publish attempt. A
+ * provider that cannot look operations up returns UNSUPPORTED (an actionable
+ * operator status) — capability is never assumed (EXEC-05).
+ */
+export async function attemptReconcile(targetId: string, deps: Deps): Promise<ReconcileOutcome> {
+  const adapters = deps.adapters ?? REAL_ADAPTERS;
+  const target = (await q<Target>(SELECT_TARGET, [targetId])).rows[0];
+  if (!target || target.status !== 'needs_reconcile') return 'INCONCLUSIVE';
+  const adapter = adapters[target.provider];
+  if (!adapter?.supportsReconcile || !adapter.inspect) return 'UNSUPPORTED';
+  const assets = await loadAssets(target.revision_id);
+  const token = decrypt(target.encrypted_token);
+  const result = await adapter.inspect({ target, assets, token });
+  if (result === 'inconclusive') return 'INCONCLUSIVE';
+  const corr = crypto.randomUUID();
+  if (result.published) {
+    await tx(async c => {
+      await c.query(`UPDATE publication_targets SET status='published',completed_at=now(),remote_id=$2,error_message=NULL WHERE id=$1 AND status='needs_reconcile'`, [targetId, result.receipt.remoteId]);
+      await c.query(`INSERT INTO publication_receipts(id,workspace_id,target_id,provider,account_id,remote_id,remote_url,evidence_source)
+                     VALUES($1,$2,$3,$4,$5,$6,$7,'reconciled') ON CONFLICT (target_id) DO NOTHING`,
+        [crypto.randomUUID(), target.workspace_id, targetId, target.provider, target.account_id, result.receipt.remoteId, result.receipt.url ?? null]);
+      await emitOutbox(c, target.workspace_id, 'publication.reconciled', targetId, corr, { outcome: 'CONFIRMED_PUBLISHED' });
+      await emitOutbox(c, target.workspace_id, 'publication.published', targetId, corr, { via: 'reconcile', remoteId: result.receipt.remoteId });
+    });
+    return 'CONFIRMED_PUBLISHED';
+  }
+  // Confirmed NOT executed — safe to make runnable again if attempts remain.
+  await tx(async c => {
+    const runnable = target.attempt_count < MAX_ATTEMPTS ? 'retry_wait' : 'failed';
+    await c.query(`UPDATE publication_targets SET status=$2,next_attempt_at=now(),error_message=NULL WHERE id=$1 AND status='needs_reconcile'`, [targetId, runnable]);
+    await emitOutbox(c, target.workspace_id, 'publication.reconciled', targetId, corr, { outcome: 'CONFIRMED_NOT_EXECUTED', resolvedTo: runnable });
+  });
+  return 'CONFIRMED_NOT_EXECUTED';
 }

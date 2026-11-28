@@ -9,7 +9,7 @@ Status legend: `done` · `in-progress` · `planned`.
 | 01 | Engineering Baseline | **done** |
 | 02 | Identity & Workspace Isolation | **done** |
 | 03 | Content Domain Architecture | **done** |
-| 04 | Reliable Publishing Engine | planned |
+| 04 | Reliable Publishing Engine | **done** |
 | 05 | Provider Authorization | planned |
 | 06 | Media Infrastructure | planned |
 | 07 | Facebook Pages | planned |
@@ -43,11 +43,11 @@ Status legend: `done` · `in-progress` · `planned`.
 - **Deliverables:** migration `0003_content_domain` (campaigns; `content` as stable identity + working draft; immutable `content_revisions` + append-only triggers; immutable `content_variants`; digest-pinned `revision_assets`; `review_requests` / `approval_decisions` / `approval_accounts`; publication revision+variant+approval binding + runnable-bound CHECK + legacy `blocked` state); `lib/server/content.ts` domain service; worker payload resolution from the pinned variant/revision (not live content) with media-digest verification; importer rewritten onto the domain (external-ref identity, change→new revision, no auto-authorization); API routes for campaigns, revisions, variants, reviews, decisions; revision/approval surfaced in `/api/state`.
 - **Acceptance:** **All met** — revisions/variants immutable (DB trigger); approvals bind exact revision + variant + enumerated accounts; a new revision/account never inherits approval; scheduled payloads pinned and unchanged by later edits; legacy pending publications `blocked` (no invented approvals); publishing kill-switch intact. 17 unit + 28 integration tests pass against real Postgres (15 new content-domain tests); fresh + legacy-upgrade migrations verified. See `PHASE-03-REPORT.md` and `docs/engineering/CONTENT-DOMAIN.md`.
 
-## 04 — Reliable Publishing Engine
+## 04 — Reliable Publishing Engine — done
 - **Objective:** durable queue, execution leases, idempotency, receipts, reconciliation.
 - **Dependencies:** 03.
-- **Deliverables:** worker heartbeat/lease + crash detection; receipts table; reconciliation of ambiguous outcomes; dead-letter + operator actions; retry policy only for provably-safe errors.
-- **Acceptance:** no blind replay of ambiguous posts; lease prevents double-execution (concurrency test); receipts recorded for every terminal state.
+- **Deliverables:** migration `0004_publishing_engine` (lease/fencing/heartbeat/retry columns + `cancel_requested_at`; `retry_wait` status; `publication_attempts`, append-only `publication_receipts`, `outbox_events`); fenced atomic claim (`SELECT … FOR UPDATE SKIP LOCKED` + minted lease token); worker identity + recover-then-claim loop + graceful shutdown; evidence-based stale-lease recovery; typed `(code,certainty)` failure taxonomy; bounded persistent retry for provably-safe non-executions only; reconciliation engine + typed provider adapter (`inspect`/`supportsReconcile`); operator cancel (`/api/publications/cancel`) + execution visibility in `/api/state`; **Phase 03 NULL-digest fail-open closed** (byte-level re-hash blocks). Docs: `PUBLISHING-ENGINE.md`, `RUNBOOK-PUBLISHING.md`, `PHASE-04-REPORT.md`.
+- **Acceptance:** **All met** — lease + SKIP LOCKED prevent double-execution (concurrency test); ambiguous/unknown outcomes are never blind-replayed (reconciliation tests, no duplicate send observed); confirmed publications carry a durable receipt; crash recovery is evidence-based. 20 unit + 43 integration tests pass against real Postgres (14 new failure-injection cases); fresh + Phase-03-upgrade migrations verified; publishing kill-switch intact (enforced twice); zero real provider traffic. See `PHASE-04-REPORT.md` and `docs/engineering/PUBLISHING-ENGINE.md`.
 
 ## 05 — Provider Authorization
 - **Objective:** OAuth hardening, credential storage, account discovery, capability modeling.

@@ -244,6 +244,42 @@ export async function approveCurrentRevision(
 }
 
 /**
+ * Cancel a publication. Semantics depend on how far execution has gone:
+ *   • not yet claimed (scheduled/retry_wait/blocked) → 'canceled' — never dispatched.
+ *   • in flight (publishing) → records a cancel request honored at the engine's
+ *     preflight; may be too late if the provider request was already sent.
+ *   • terminal or uncertain (published/failed/needs_reconcile/needs_reauth/canceled)
+ *     → refused: a confirmed/ambiguous outcome must not be masked as canceled.
+ * The caller enforces `publications.cancel` + workspace scope before reaching here.
+ */
+export async function cancelPublication(
+  input: { workspaceId: string; targetId: string; actorId?: string | null },
+): Promise<{ status: 'canceled' | 'cancel_requested' }> {
+  return tx(async c => {
+    const t = (await c.query<{ status: string }>(
+      `SELECT status FROM publication_targets WHERE id=$1 AND workspace_id=$2 FOR UPDATE`,
+      [input.targetId, input.workspaceId])).rows[0];
+    if (!t) throw new Error('NOT_FOUND');
+    let result: 'canceled' | 'cancel_requested';
+    if (['scheduled', 'retry_wait', 'blocked'].includes(t.status)) {
+      await c.query(`UPDATE publication_targets SET status='canceled',cancel_requested_at=now(),completed_at=now() WHERE id=$1 AND workspace_id=$2`,
+        [input.targetId, input.workspaceId]);
+      result = 'canceled';
+    } else if (t.status === 'publishing') {
+      await c.query(`UPDATE publication_targets SET cancel_requested_at=now() WHERE id=$1 AND workspace_id=$2`,
+        [input.targetId, input.workspaceId]);
+      result = 'cancel_requested';
+    } else {
+      throw new Error('INVALID_INPUT'); // terminal/uncertain — cannot be canceled
+    }
+    await c.query(`INSERT INTO outbox_events(id,workspace_id,aggregate_id,type,correlation_id,payload) VALUES($1,$2,$3,'publication.canceled',$4,$5)`,
+      [crypto.randomUUID(), input.workspaceId, input.targetId, crypto.randomUUID(), JSON.stringify({ result })]);
+    await logEvent(input.workspaceId, 'publication.canceled', `Cancel: ${result}`, input.targetId);
+    return { status: result };
+  });
+}
+
+/**
  * Schedule publications for the content's CURRENT revision to approved accounts.
  * Binds each target to (revision, provider variant, applicable non-revoked
  * approval) — the deterministic artifact the worker will publish (INV-05/06).

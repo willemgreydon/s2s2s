@@ -23,9 +23,12 @@ test('assertPublishingEnabled throws a clear error when disabled', () => {
 });
 
 test('executePublication refuses before any DB/provider side effect when disabled', async () => {
-  // No database is configured in this test; if the gate did not fire first, the
-  // call would attempt a query and fail differently. It must reject with the gate error.
+  // The worker derives `enabled` from publishingEnabled(); with the kill-switch
+  // off the engine must refuse before any DB read or provider call. No database
+  // is configured here — if the gate did not fire first the call would fail
+  // differently. It must reject with the gate error.
   await withPublishing(undefined, async () => {
-    await assert.rejects(executePublication('00000000-0000-0000-0000-000000000000'), /PUBLISHING_DISABLED/);
+    const deps = { workerId: 'test', leaseToken: '00000000-0000-0000-0000-000000000000', enabled: publishingEnabled() };
+    await assert.rejects(executePublication('00000000-0000-0000-0000-000000000000', deps), /PUBLISHING_DISABLED/);
   });
 });

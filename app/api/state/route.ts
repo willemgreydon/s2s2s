@@ -17,8 +17,11 @@ export async function GET() {
       q(`SELECT id,workspace_id,provider,provider_account_id,display_name,status,expires_at,created_at FROM accounts
         WHERE workspace_id=ANY($1::uuid[]) ORDER BY created_at DESC`,[ids]),
       q(`SELECT p.id,p.workspace_id,p.content_id,p.account_id,p.status,p.scheduled_at,p.completed_at,
-        p.remote_id,p.error_message,a.provider,a.display_name AS account_name,c.title FROM publication_targets p
+        p.remote_id,p.error_message,p.failure_code,p.attempt_count,p.next_attempt_at,p.cancel_requested_at,
+        a.provider,a.display_name AS account_name,c.title,
+        rc.remote_url,rc.evidence_source,rc.confirmed_at FROM publication_targets p
         JOIN accounts a ON a.id=p.account_id JOIN content c ON c.id=p.content_id
+        LEFT JOIN publication_receipts rc ON rc.target_id=p.id
         WHERE p.workspace_id=ANY($1::uuid[]) ORDER BY p.created_at DESC LIMIT 200`,[ids]),
       q(`SELECT id,workspace_id,kind,detail,created_at FROM events
         WHERE workspace_id=ANY($1::uuid[]) ORDER BY created_at DESC LIMIT 80`,[ids]),

@@ -2,10 +2,30 @@
 
 > Read this + `MASTER-PLAN.md` before making changes. Keep confirmed facts separate from assumptions.
 
-- **Current phase:** 03 — Content Domain Architecture (**done**, verified)
-- **Last completed phase:** 03 — Content Domain Architecture
-- **Working branch:** `phase-03-content-domain`
+- **Current phase:** 04 — Reliable Publishing Engine (**done**, verified)
+- **Last completed phase:** 04 — Reliable Publishing Engine
+- **Working branch:** `phase-04-publishing-engine`
 - **Date:** 2026-11-28
+- **Next task:** Phase 05 — Provider Authorization (see handover at the bottom)
+
+## Verified capabilities — Phase 04 (ran and observed this phase)
+- `npm run typecheck` — passes (0 errors).
+- `npm run lint` — passes (0 errors; **7** pre-existing warnings; 0 introduced).
+- `npm test` — **20** unit tests pass (17 prior + 3 new pure execution-policy tests).
+- `npm run test:integration` — **43** pass against real Postgres (28 prior + **14 new failure-injection cases** + 1 cancel-service test); re-run 3× with no flakes. Groups: concurrent claims, lease fencing, crash-before-dispatch, crash-after-dispatch, lost-response→reconcile, receipt-recovery, safe-retry+exhaustion, ambiguous-timeout, cancellation, approval-revocation, asset-integrity (incl. NULL-digest regression), independent destinations, outbox atomicity, kill-switch.
+- `npm run build` — passes; new route `/api/publications/cancel`.
+- `npm run db:migrate` — applies `0001`–`0004`; idempotent re-run no-op; checksum integrity enforced. **Phase 03 → 04 upgrade:** `published` history (and `remote_id`) untouched; a legacy in-flight `publishing` row → `needs_reconcile`; **no attempts/receipts fabricated**.
+- Worker boots **"Publishing DISABLED (fail-closed)"** with `PUBLISHING_ENABLED` unset; **zero real provider traffic** (tests use a deterministic fake adapter via DI).
+
+All DB/runtime checks ran against a throwaway local Postgres 17 cluster (no Docker). See `PHASE-04-REPORT.md` and `docs/engineering/PUBLISHING-ENGINE.md`.
+
+## Publishing engine (implemented, Phase 04)
+- **Durable execution:** `publication_targets` carries the queue + current state + the lease (owner, minted `lease_token` for fencing, `lease_expires_at`, `heartbeat_at`, `attempt_count`, `next_attempt_at`, `failure_code`, `stage`, `cancel_requested_at`). `publication_attempts` = immutable per-effort history; `publication_receipts` = append-only confirmed evidence (one per target); `outbox_events` = transactional event stream.
+- **Claim + fencing:** `claimDue` = `SELECT … FOR UPDATE SKIP LOCKED` + minted lease token (at-most-one claim); every authoritative write is fenced on `(lease_owner, lease_token, status='publishing')`.
+- **Recovery:** `recoverStaleLeases` reclaims expired-lease rows by evidence (receipt→published; post-dispatch→needs_reconcile; pre-dispatch→retry_wait).
+- **Safety:** typed `(code, certainty)` failure taxonomy (`lib/shared/execution.ts`); only proven `not_executed` retries (bounded backoff, persistent `next_attempt_at`, `MAX_ATTEMPTS=5`); `executed`/`unknown` → `needs_reconcile`, never blind-replayed. Reconciliation via adapter `inspect` (capability `supportsReconcile`, unknown-by-default). **NULL/invalid/mismatched asset digests now block execution** (byte-level re-hash — closes the Phase 03 fail-open).
+- **Fail-closed enforced twice:** engine `deps.enabled` flag + real adapters call `assertPublishingEnabled()` at the network boundary.
+- **Operator surface:** `cancelPublication` + `/api/publications/cancel` (`publications.cancel` + CSRF); `/api/state` exposes per-publication status/attempt_count/failure_code/next_attempt_at/receipt.
 
 ## Verified capabilities — Phase 03 (ran and observed this phase)
 - `npm run typecheck` — passes.
@@ -56,16 +76,14 @@ All DB/runtime checks ran against a throwaway local Postgres 16 cluster (no Dock
 - Provider credentials intentionally empty; no live OAuth performed.
 - Docker not available in build env; disposable local Postgres used for all DB verification.
 
-## Phase 04 handover — Reliable Publishing Engine
-The content domain now hands the worker a deterministic, approval-bound artifact.
-- **How the worker resolves the artifact:** `worker/index.ts::claim()` claims only `scheduled` targets that are fully bound (`revision_id`, `variant_id`, `approval_id`) with a **non-revoked** approval and a connected account; `publisher.ts::executePublication` resolves caption/hashtags from the pinned variant overrides ∥ revision snapshot and assets from `revision_assets` (ordered, digest-verified) — never from live `content`.
-- **Stable publication fields:** `(workspace_id, content_id, revision_id, variant_id, approval_id, account_id, scheduled_at, idempotency_key)`; `UNIQUE(workspace_id, idempotency_key)`.
-- **Approval validity:** `approval_decisions.revoked_at IS NULL` + `approval_accounts` covering the account; checked at schedule time and again at claim time.
-- **Destination identity:** bound to the stable `accounts.id` via composite workspace FK; provider labels are not the binding.
-- **Media integrity:** `revision_assets.digest` pinned at revision time; worker blocks on mismatch.
-- **States today:** `scheduled → publishing → published | failed | needs_reconcile | needs_reauth`, plus `canceled` and `blocked` (unbound/legacy or approval-revoked). Legacy pending jobs are `blocked`, not runnable.
-- **Guarantees already enforced:** deterministic payload, exact approval binding, workspace consistency, fail-closed publishing, no blind replay of ambiguous outcomes.
-- **What Phase 04 must add:** durable job claiming with execution leases + heartbeats, stale-lease recovery, attempt/receipt persistence, typed failure classification, retry policy for provably-safe errors only, reconciliation of ambiguous outcomes, a transactional outbox + execution events, worker observability.
-- **Execution-schema changes remaining:** lease/heartbeat columns (or a leases table), an attempts/receipts table, a dead-letter path — none blocked by the current content schema.
+## Phase 05 handover — Provider Authorization
+The execution engine now defines the exact provider surfaces Phase 05 must satisfy.
+- **Provider execution contract:** `ProviderAdapter` in `lib/server/publisher.ts` — `execute(ctx)`, optional `inspect(ctx)`, `supportsReconcile` (currently `false` for all real providers; **unknown is never defaulted to supported**). Real adapters (`REAL_ADAPTERS`) assert `assertPublishingEnabled()` before any network I/O.
+- **Credential access boundary:** the engine decrypts `accounts.encrypted_token` (via `lib/server/security.decrypt`) only in-process, only at the dispatch boundary, and passes the plaintext token to the adapter in `ctx.token` — never persisted, logged, or placed in attempts/receipts/outbox. Phase 05 must keep this the single decryption point.
+- **Destination identity:** bound to the stable `accounts.id` (composite workspace FK); `provider_account_id` is the provider-side handle. Account `status` gates claiming (`connected`) and recovery flags `needs_reauth`.
+- **Authorization-failure path:** `AUTHORIZATION_REQUIRED` → target `needs_reauth` + `accounts.status='needs_reauth'`; scheduled targets become claimable again once reconnected with a valid, unexpired token. Token expiry is checked at preflight.
+- **Capability registry input:** Phase 05's per-provider capability matrix should populate `supportsReconcile` (and future `inspect`) so the reconciliation engine can automatically resolve ambiguous real-provider outcomes (today: operator-driven).
+- **What Phase 05 owns:** RFC-9700 OAuth flows, encrypted credential store with key versioning + rotation, revocation/deauth callbacks, scope verification at connect and before scheduling, connection health.
+- **No execution-architecture deficiency blocks real provider integration.** The remaining provider gaps — per-provider `inspect`/reconcile and resumable multi-stage uploads (IG container reuse across attempts) — are Phase 07–09.
 
-See `MASTER-PLAN.md` §04 and `PHASE-03-REPORT.md` §I.
+See `MASTER-PLAN.md` §04/§05, `PHASE-04-REPORT.md`, and `docs/engineering/PUBLISHING-ENGINE.md`.

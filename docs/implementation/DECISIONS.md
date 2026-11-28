@@ -91,3 +91,27 @@ Concise log of significant decisions. For larger ones, add an ADR under `docs/ad
 
 - **D28 — Domain events reuse the existing `events`/`logEvent` table; no event bus yet.**
   `campaign.created`, `content.created`, `content.revision.created`, `content.variant.created`, `review.requested`, `review.approved`, `review.changes_requested`, `review.rejected`, `review.approval_revoked`, `publication.scheduled` are written within the same transaction as the change where it matters. A transactional outbox / async delivery is deferred to Phase 04, consistent with D1's single-infrastructure-dependency stance.
+
+- **D29 — Execution leases live on `publication_targets`, not a separate table.**
+  Lease owner, a minted `lease_token` (fencing), expiry and heartbeat are columns on the existing row (plus `publication_attempts` for history). Equivalent guarantees with fewer tables (the brief explicitly permits this); the queue, current state and lease stay co-located so claiming is one atomic `UPDATE`.
+
+- **D30 — Atomic claim via `SELECT … FOR UPDATE SKIP LOCKED` + minted fencing token.**
+  `claimDue` claims one due, fully-bound, approved, uncanceled row and mints a fresh `lease_token`. SKIP LOCKED gives at-most-one claim under concurrency without a read-then-update race; the token fences every later write (`WHERE lease_owner=$ AND lease_token=$ AND status='publishing'`), so a superseded worker's write is a no-op. Fencing protects local persistence only — it cannot retract an already-sent external request.
+
+- **D31 — One new runnable status (`retry_wait`); ambiguity reuses `needs_reconcile`.**
+  Rather than inventing a parallel vocabulary, Phase 04 adds only `retry_wait` (a provably-safe scheduled retry) and reuses Phase 03's `needs_reconcile`/`blocked`/`needs_reauth`/`canceled`. Avoids contradictory duplicate status representations.
+
+- **D32 — Failure disposition is driven by typed `(code, certainty)`, never message matching.**
+  `lib/shared/execution.ts` maps a typed `FailureCode` + `Certainty` to a disposition. The one safety rule: an `executed`/`unknown` outcome goes to `needs_reconcile`; only a proven `not_executed` may `retry_wait`. Retry eligibility is decoupled from HTTP status (a 500 after a publish request is `unknown`, not retryable).
+
+- **D33 — Crash recovery is evidence-based, not time-based.**
+  `recoverStaleLeases` grabs an expired-lease `publishing` row (fenced on expiry, so one recovery worker wins) and decides from durable evidence: a receipt → `published`; a last attempt that reached `dispatching` → `needs_reconcile` (never auto-republish); only-preflight → `retry_wait`. An expired lease is never, by itself, treated as a safe retry.
+
+- **D34 — Durable intent before dispatch; the dispatch boundary is explicit.**
+  An attempt row with `stage='preflight'` is written before any provider call; `stage` advances to `dispatching` immediately before the external request (the point after which a side effect may exist). Recovery and reconciliation read `stage` to distinguish conclusive non-execution from uncertainty. No table-per-operation journal yet — the `stage` signal suffices for single-call providers; resumable multi-stage uploads are Phase 07–09.
+
+- **D35 — Confirmed receipts are append-only, one per logical publication; uncertainty is preserved over optimism.**
+  `publication_receipts` has `UNIQUE(target_id)`, composite workspace/account FKs, an `evidence_source` provenance (`provider_confirmed`/`reconciled`/`operator_attested`), and an UPDATE-blocking trigger. If the DB transaction fails after a provider success, the operation is treated as uncertain until recovery/reconciliation restores the evidence — never reported `published` without a receipt. Remote ids/URLs/timestamps are never fabricated.
+
+- **D36 — Transactional outbox on PostgreSQL; fail-closed enforced twice; DI harness instead of a kill-switch bypass.**
+  Execution/domain events are written to `outbox_events` in the same transaction as the state change (at-least-once; idempotent consumers; no relay built yet). The publishing kill-switch is enforced both by the engine (`deps.enabled`) and by each real adapter (`assertPublishingEnabled()` at the network boundary), so real traffic is impossible without `PUBLISHING_ENABLED=true`. Tests inject fake adapters and an explicit `enabled` flag — a dedicated isolated execution harness, never a bypass of the production env switch.

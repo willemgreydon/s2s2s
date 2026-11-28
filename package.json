@@ -21,7 +21,10 @@
     "worker:dev": "node --env-file-if-exists=.env.local --watch --import tsx worker/index.ts",
     "importer": "node --env-file-if-exists=.env.local --import tsx scripts/import-once.ts",
     "admin": "node --env-file-if-exists=.env.local --import tsx scripts/admin.ts",
-    "rotate-keys": "node --env-file-if-exists=.env.local --import tsx scripts/rotate-keys.ts"
+    "rotate-keys": "node --env-file-if-exists=.env.local --import tsx scripts/rotate-keys.ts",
+    "remediate-media": "node --env-file-if-exists=.env.local --import tsx scripts/remediate-media.ts",
+    "perf-media": "node --env-file-if-exists=.env.local --import tsx scripts/perf-media.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1179.0",

@@ -9,3 +9,7 @@ storage/media/*
 .DS_Store
 coverage/
 *.tsbuildinfo
+
+# Playwright e2e artifacts
+test-results/
+playwright-report/

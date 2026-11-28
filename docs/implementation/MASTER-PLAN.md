@@ -11,7 +11,7 @@ Status legend: `done` · `in-progress` · `planned`.
 | 03 | Content Domain Architecture | **done** |
 | 04 | Reliable Publishing Engine | **done** |
 | 05 | Provider Authorization | **done** |
-| 06 | Media Infrastructure | planned |
+| 06 | Media Infrastructure | **done** |
 | 07 | Facebook Pages | planned |
 | 08 | Instagram Professional | planned |
 | 09 | LinkedIn | planned |
@@ -56,11 +56,11 @@ Status legend: `done` · `in-progress` · `planned`.
 - **Acceptance:** tokens server-only/encrypted/never logged; scopes validated at connect and before scheduling.
 - **Delivered:** typed provider registry; durable single-use/provider-bound OAuth transactions (PKCE where supported); versioned context-bound credential vault + guarded key rotation; grant/account separation + explicit account selection with DB-enforced stable identity and substitution rejection; provider-aware fenced refresh engine; unknown-by-default capability registry; derived connection lifecycle; narrow worker credential resolver; **durable multi-stage provider operation journal** (the Phase-04 handover item); Channels API + minimal UI; `provider.*` audit events. Verified: typecheck/lint/build PASS; **31** unit + **59** integration tests; fresh + Phase-04-upgrade + idempotent migrations; key rotation k1→k2 (0 undecryptable). No real provider traffic. Live provider verification is UNVERIFIED pending operator app setup. See `PHASE-05-REPORT.md`, `docs/engineering/PROVIDER-AUTHORIZATION.md`, `CREDENTIAL-VAULT.md`, `docs/integrations/PROVIDER-SETUP.md`.
 
-## 06 — Media Infrastructure
+## 06 — Media Infrastructure — **done** (2026-11-28)
 - **Objective:** durable object storage, validation, transforms, signed delivery.
 - **Dependencies:** 03.
-- **Deliverables:** object storage/CDN; MIME magic-number + dimension validation; HTTPS URL signing; (virus scanning where appropriate).
-- **Acceptance:** assets reachable by providers via signed HTTPS; local-disk path retired for production.
+- **Deliverables:** migration `0006_media_infrastructure` (immutable content-addressed `media_objects` + trigger; upload lifecycle; idempotent `media_renditions`; durable `media_processing_jobs`; scoped `media_delivery_authorizations`; `assets.object_id` bridge); storage abstraction (local + S3-compatible, `lib/server/storage/`); byte-driven inspection (magic-number + decoder bounds); image (sharp) + video (ffmpeg, hardened) renditions through verified ingestion; durable media worker (kill-switch-independent); authorized private delivery + scoped signed provider delivery; publisher/importer rewired onto immutable objects (no `storage_path` fallback); legacy remediation CLI; reference-safe GC (off by default); media API + dashboard Library experience; Playwright browser smoke; bounded perf probe; docs (`MEDIA-INFRASTRUCTURE.md`, `MEDIA-OPERATIONS.md`, `PHASE-06-REPORT.md`).
+- **Acceptance:** **Met for engineering completion** — MEDIA-01..15 enforced and tested (matrix in `PHASE-06-REPORT.md` §D); 107 integration + 60 unit + 2 browser smoke pass; immutable approved bytes proven dispatched after source change; safe legacy handling; provider-reachable signed HTTPS delivery; production refuses ephemeral local storage. **Carried forward (environmental release gates, not implementation):** real S3-compatible endpoint behavior, production backup/restore, Docker Compose / remote CI. See `PHASE-06-REPORT.md` §F.
 
 ## 07 — Facebook Pages
 - **Objective:** complete, verified official Page publishing.

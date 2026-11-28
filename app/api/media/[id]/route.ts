@@ -1,8 +1,14 @@
 import { Readable } from 'node:stream';
-import { requireUser, requirePermission, responseError } from '@/lib/server/auth';
+import { assertSameOrigin, requireUser, requirePermission, responseError } from '@/lib/server/auth';
 import { loadObject, loadRenditionObject, type StoredObject } from '@/lib/server/media/access';
 import { getStorage } from '@/lib/server/storage/index';
+import { enqueueRendition } from '@/lib/server/media/jobs';
+import type { ImagePreset, VideoPreset } from '@/lib/server/media/renditions';
+import type { MediaObject } from '@/lib/server/media/ingest';
 export const runtime = 'nodejs';
+
+const IMAGE_PRESETS = new Set<ImagePreset>(['thumbnail', 'preview']);
+const VIDEO_PRESETS = new Set<VideoPreset>(['poster', 'mp4_720']);
 
 // Authorized PRIVATE media delivery (Task M). Only a member of the object's
 // workspace with content-read permission may fetch it. The object must be a
@@ -52,6 +58,31 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     }
     const stream = await storage.createReadStream(obj.storage_key);
     return new Response(Readable.toWeb(stream) as ReadableStream, { headers: { ...baseHeaders, 'Content-Length': String(size) } });
+  } catch (e) { return responseError(e); }
+}
+
+/** Request (or coalesce onto) a durable rendition job for a supported preset of
+ *  this source object. The job is processed by the media worker (idempotent,
+ *  single-flight); poll GET /api/media to observe its real status. */
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    await assertSameOrigin();
+    const { id } = await params;
+    const body = await request.json().catch(() => ({})) as { workspaceId?: string; preset?: string };
+    const workspaceId = body.workspaceId || '';
+    const preset = body.preset || '';
+    if (!UUID.test(id) || !UUID.test(workspaceId)) return new Response('Not found', { status: 404 });
+
+    const user = await requireUser();
+    await requirePermission(user.id, workspaceId, 'content.create'); // requesting a derived asset is authoring
+
+    const obj = await loadObject(workspaceId, id);
+    if (!obj || obj.status !== 'committed') return new Response('Not found', { status: 404 });
+    const valid = obj.media_kind === 'image' ? IMAGE_PRESETS.has(preset as ImagePreset) : VIDEO_PRESETS.has(preset as VideoPreset);
+    if (!valid) return Response.json({ error: `unsupported preset "${preset}" for ${obj.media_kind}` }, { status: 422 });
+
+    const { jobId, renditionId } = await enqueueRendition({ workspaceId, source: obj as unknown as MediaObject, preset: preset as ImagePreset | VideoPreset });
+    return Response.json({ jobId, renditionId, status: 'queued' }, { status: 202 });
   } catch (e) { return responseError(e); }
 }
 

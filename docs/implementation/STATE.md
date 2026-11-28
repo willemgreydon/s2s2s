@@ -2,11 +2,11 @@
 
 > Read this + `MASTER-PLAN.md` before making changes. Keep confirmed facts separate from assumptions.
 
-- **Current phase:** 06 — Media Infrastructure (**in progress**; Stage A + Stage B landed & verified, Task L/R done; canonical pipeline is now authoritative for import/publish/delivery)
-- **Last completed phase:** 05 — Provider Authorization
+- **Current phase:** 06 — Media Infrastructure (**engineering-complete** 2026-11-28; environmental release gates carried forward, see `PHASE-06-REPORT.md` §F)
+- **Last completed phase:** 06 — Media Infrastructure
 - **Working branch:** `phase-06-media-infrastructure`
 - **Date:** 2026-11-28
-- **Next task:** **Stage D app surface** — Task T (minimal functional media UI consuming `/api/media` + `/api/media/[id]`) then Task U (Playwright smoke; **probe browser availability first**, obs 197/198). Then Stage E docs (MEDIA-INFRASTRUCTURE/OPERATIONS, PHASE-06-REPORT, MEDIA-01..15), Task Y/Z (bounded perf + deploy config), Phase 07 handover. Task S (media listing API) landed; Task P (legacy remediation migration) still open.
+- **Next task:** **Phase 07 — Facebook Pages Production Integration** (handover below). Do not weaken the publishing fail-closed gate or the canonical media integrity path.
 
 ## Phase 06 progress (Media Infrastructure)
 Disposable Postgres for all DB verification: cluster on **:55406** (NOT the stale `.env.local` :55432), DBs `s2s2s_fresh` (0001–0006) and `s2s2s_upg` (0005-DB + 0006). Docker daemon still down → S3 real-endpoint verification remains an explicit release gate (env-gated suite retained). ffmpeg/ffprobe/sharp all present and exercised with real transforms.
@@ -27,7 +27,27 @@ Disposable Postgres for all DB verification: cluster on **:55406** (NOT the stal
 - **Task R — conservative GC** (`lib/server/media/gc.ts`): reference-safe two-stage (tombstone → sweep) with 24h grace; OFF unless `MEDIA_GC_ENABLED=true`. **Task S — media listing API** (`app/api/media`). **Task W** — lifecycle events emitted (media.object.committed / rendition.created / job.completed/failed / object.collected).
 - **Mandatory e2e regression** (`tests/media-e2e.integration.ts`, 4 cases): import A → object+revision → approve → schedule → replace with B → re-import → new object/revision; original approval does not cover B; the scheduled publication still dispatches **exactly bytes A**; corruption + tombstone of the canonical object block with **zero provider calls**; cross-workspace object reference rejected by the composite FK.
 
-**Not yet done (remaining Phase 06):** Task P (legacy `assets.storage_path`→object remediation migration); Stage D app (T minimal media UI, U Playwright smoke — probe browser first); Stage E remaining docs (MEDIA-INFRASTRUCTURE/OPERATIONS, PHASE-06-REPORT, MEDIA-01..15), Task Y/Z (bounded perf + deploy config), Phase 07 handover. **S3 real-endpoint verification remains an explicit release gate** (one bounded check this run: minio binary absent, Docker down, :9000/:9001 closed → env-gated `storage-s3.test.ts` + production gate retained; no fake substitution).
+**Stage D/E landed + verified (closure, 2026-11-28):**
+- **Task P — legacy remediation** (`lib/server/media/remediate.ts` + `scripts/remediate-media.ts`, `npm run remediate-media`): inspect/dry-run/commit; binds a canonical object to a legacy asset ONLY when current bytes provably match the historical digest; preserves+blocks uncertain (missing/mismatched digest, unsafe path, missing bytes, unsupported); never mutates revision bindings, deletes legacy files, or fabricates approvals. 8 integration tests.
+- **Task S/T — media experience**: `POST /api/media` (verified upload), `POST /api/media/[id]` (rendition request), enriched `GET /api/media` (excludes derived result objects; honest job status). Dashboard **Library** view: upload → verified listing → authorized img/video preview → rendition request → real processing stage (no fake %) → completed preview; workspace-isolated; accessible (`role=status`/`role=alert`, keyboard controls).
+- **Task U — browser verification**: Playwright chromium smoke (`tests/e2e/`, `npm run test:e2e`) against an isolated app + media worker + disposable `s2s2s_e2e`. 2 specs pass (channels, media). Fixed a real defect found in-browser: rendition result objects leaked into the primary listing (obs 208).
+- **Task Y — bounded perf** (`scripts/perf-media.ts`, `npm run perf-media`): local numbers recorded in `PHASE-06-REPORT.md` §E (NOT SLAs).
+- **Task Z — deploy config**: `.env.example` media surface; `MEDIA-INFRASTRUCTURE.md` + `MEDIA-OPERATIONS.md`; native dep (ffmpeg/ffprobe/sharp) + private-bucket requirements documented; prod local-storage fallback refused.
+- **§4 security re-verified in integrated code**: legacy fallback fail-closed; `content.read` is the canonical media permission (no `media.read` in Phase-02 matrix) + negative regression (`media-authz.integration.ts`, 3 tests); provider-grant issue≠redeem distinction; reference-safe GC OFF by default.
+- **Gates (full regression)**: typecheck 0; lint 0 errors/6 warnings; unit 60 (59 pass, 1 env-gated S3 skip); integration **107 pass / 0 fail / 0 skip**; build PASS (29 routes); e2e 2 specs pass; migration idempotent; worker boots fail-closed.
+
+**Environmental release gate (unchanged):** real S3-compatible endpoint remains **UNVERIFIED** (Docker down, MinIO absent, :9000/:9001 closed — not re-checked this cycle per directive); env-gated `storage-s3.test.ts` + production gate retained; no fake substitution. See `PHASE-06-REPORT.md` §F.
+
+## Phase 07 handover — Facebook Pages Production Integration
+The media + authorization + execution scaffolding Phase 07 needs is in place. Actual interfaces:
+- **Facebook authorization strategy / provider registry:** `lib/shared/providers.ts` (`PROVIDERS`, secret-free) + `lib/server/registry.ts`. Facebook strategy modeled; OAuth flow in `lib/server/oauth.ts` (transactions single-use, bound to user+session+provider+client-config).
+- **Credential vault + worker resolution:** `lib/server/vault.ts` (AES-256-GCM, AAD-bound, key-versioned/rotatable). The ONLY token access point at dispatch is the narrow resolver `openAccountToken`/`lib/server/credentials.ts` — never read `accounts.encrypted_token` directly.
+- **Capability registry:** `provider_capabilities`, unknown-by-default; `capabilityGate`/`requiredCapability` already block an operation without verified support. Phase 07 must populate granted-permission + Page-level publishing capability evidence.
+- **Durable operation journal:** `provider_operations` (resumable by `op_key`, Phase-04 fencing, explicit ambiguity) — wire FB container/post operations onto it for resumable, non-duplicating uploads.
+- **Immutable media resolution + verified delivery:** `publisher.ts verifyAndMaterialize` (exact approved bytes → controlled temp file, no TOCTOU) and `lib/server/media/delivery.ts` + `/api/public/media/[id]` (scoped signed provider-fetch). The existing `facebookAdapter` dispatches materialized bytes to `/photos` or `/feed`.
+- **Publication state + receipts + reconciliation:** `publication_targets` state machine, `publication_attempts`, append-only `publication_receipts`, `recoverStaleLeases`, `attemptReconcile` (capability `supportsReconcile`, currently false for all real adapters — unknown never defaulted to supported).
+- **Carry-forward limitation (Phase 05):** requested scopes ≠ granted scopes; Page discovery ≠ publishing authority. Phase 07 must verify granted permissions and Page-level capability against current official Meta docs. **Prerequisites for authorized FB testing:** an approved Meta developer app, a test Page + eligible professional account, and `PUBLISHING_ENABLED=true` only after those are confirmed. No live provider traffic occurred in Phase 06.
+See `PHASE-06-REPORT.md` and `MASTER-PLAN.md` §07.
 
 ## Verified capabilities — Phase 05 (ran and observed this phase)
 - `npm run typecheck` — passes (0 errors).

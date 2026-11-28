@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, ArrowDownToLine, ArrowRight, CalendarDays, Check, CheckCircle2, ChevronDown,
-  CircleAlert, Clock3, Code2, ExternalLink, FileText, FolderInput, GitBranch, Image as ImageIcon,
+  CircleAlert, Clock3, Code2, ExternalLink, FileText, FolderInput, GitBranch,
   LayoutDashboard, Library, LogOut, Menu, Plus, RadioTower, RefreshCw, Send, Settings2,
   ShieldCheck, SlidersHorizontal, Sparkles, X, Zap } from 'lucide-react';
 import { CHANNELS,composeCaption } from '@/lib/shared/providers';
@@ -14,6 +14,8 @@ type Account={id:string;workspace_id:string;provider:string;provider_account_id:
 type Publication={id:string;workspace_id:string;content_id:string;account_id:string;status:string;scheduled_at:string;completed_at:string|null;remote_id:string|null;error_message:string|null;provider:string;account_name:string;title:string};
 type Event={id:string;workspace_id:string;kind:string;detail:string;created_at:string};
 type Asset={id:string;content_id:string;workspace_id:string;name:string;mime_type:string;bytes:number};
+type Rendition={id:string;preset:string;result_object_id:string|null;width:number|null;height:number|null;format:string|null;job_status:string|null;job_stage:string|null};
+type MediaObject={id:string;mime_type:string;media_kind:string;width:number|null;height:number|null;durationSeconds:number|null;byteSize:number;created_at:string;renditions:Rendition[]};
 type State={user:{email:string};workspaces:Workspace[];contents:Content[];accounts:Account[];publications:Publication[];events:Event[];assets:Asset[]};
 type View='overview'|'sources'|'studio'|'flow'|'calendar'|'channels'|'review'|'pulse'|'library'|'developer'|'settings';
 const NAV:[View,string,React.ComponentType<{size?:number;strokeWidth?:number}>][]=[
@@ -65,6 +67,7 @@ export default function Dashboard(){
   const [scheduleId,setScheduleId]=useState<string|null>(null),[selectedAccounts,setSelectedAccounts]=useState<string[]>([]);
   const [scheduleTime,setScheduleTime]=useState('');
   const [selectTx,setSelectTx]=useState<string|null>(null),[discovered,setDiscovered]=useState<{externalId:string;provider:string;accountType:string;displayName:string;username:string|null}[]>([]),[picks,setPicks]=useState<string[]>([]);
+  const [media,setMedia]=useState<MediaObject[]|null>(null),[mediaError,setMediaError]=useState(''),[uploading,setUploading]=useState(false);
   const refresh=useCallback(async()=>{
     const res=await fetch('/api/state',{cache:'no-store'});
     if(res.status===401){window.location.href='/login';return;}
@@ -72,6 +75,25 @@ export default function Dashboard(){
     const state=await res.json() as State;setData(state);
     setWorkspaceId(old=>old||state.workspaces[0]?.id||'');
   },[]);
+  // Media is fetched per-workspace from /api/media (never from the global state
+  // blob), so a workspace switch can never show stale foreign media.
+  const loadMedia=useCallback(async(wsId:string)=>{
+    if(!wsId)return;setMediaError('');
+    try{const r=await fetch(`/api/media?workspaceId=${wsId}`,{cache:'no-store'});
+      if(r.status===401){window.location.href='/login';return;}
+      if(!r.ok)throw new Error('Unable to load media');
+      const d=await r.json() as {objects:MediaObject[]};setMedia(d.objects);
+    }catch(e){setMediaError(e instanceof Error?e.message:'Unable to load media');}
+  },[]);
+  // Load on entering the library (or switching workspace); clear immediately so a
+  // switch never flashes the previous workspace's assets.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(()=>{if(view!=='library'||!workspaceId)return;setMedia(null);loadMedia(workspaceId);},[view,workspaceId,loadMedia]);
+  // Poll ONLY while a rendition job is actually in flight — honest live status,
+  // no fabricated progress. Stops as soon as nothing is pending.
+  const pending=useMemo(()=>(media??[]).some(o=>o.renditions.some(r=>!r.result_object_id&&['queued','claimed','processing','retry_wait'].includes(r.job_status||''))),[media]);
+  useEffect(()=>{if(view!=='library'||!pending||!workspaceId)return;
+    const t=setInterval(()=>loadMedia(workspaceId),2500);return()=>clearInterval(t);},[view,pending,workspaceId,loadMedia]);
   useEffect(()=>{const initial=new URLSearchParams(window.location.search).get('view');
     // One-time mount sync from the URL (client-only, so it must live in an effect, not render).
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -127,6 +149,23 @@ export default function Dashboard(){
   async function connectDiscovered(){if(!ws||!selectTx||!picks.length)return;
     if(await mutate('/api/channels/connect',{workspaceId:ws.id,transactionId:selectTx,selections:picks})){
       setSelectTx(null);setDiscovered([]);setPicks([]);setNotice('Selected accounts connected. Publishing capability stays unverified until confirmed.');}}
+  async function uploadMedia(file:File){if(!ws||!can('content.create'))return;
+    setUploading(true);setMediaError('');setNotice('');
+    try{const r=await fetch(`/api/media?workspaceId=${ws.id}&filename=${encodeURIComponent(file.name)}`,{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream'},body:file});
+      const result=await r.json().catch(()=>({}));
+      if(!r.ok)throw new Error(result.error||`Upload failed (HTTP ${r.status})`);
+      setNotice(result.deduped?`"${file.name}" matches existing bytes — reused verified object.`:`"${file.name}" uploaded and verified.`);
+      await loadMedia(ws.id);
+    }catch(e){setMediaError(e instanceof Error?e.message:'Upload failed');}
+    finally{setUploading(false);}}
+  async function requestRendition(objectId:string,preset:string){if(!ws)return;
+    setMediaError('');
+    try{const r=await fetch(`/api/media/${objectId}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({workspaceId:ws.id,preset})});
+      const result=await r.json().catch(()=>({}));
+      if(!r.ok)throw new Error(result.error||`Rendition request failed (HTTP ${r.status})`);
+      setNotice(`Requested ${preset} rendition. Processing status updates below.`);
+      await loadMedia(ws.id);
+    }catch(e){setMediaError(e instanceof Error?e.message:'Rendition request failed');}}
   if(!data)return <div className="loading-screen"><div className="brand-lg">s2s2s.</div><p>Loading signal intelligence…</p>{error&&<p role="alert">{error}</p>}</div>;
   const metrics=[{signal:'S₁',name:'Ingested',value:contents.length,detail:'Content records'},
     {signal:'S₂',name:'Transformed',value:contents.filter(c=>c.status!=='draft').length,detail:'Reviewed / scheduled'},
@@ -166,7 +205,36 @@ export default function Dashboard(){
       {view==='review'&&<section className="panel"><div className="panel-head"><h2>Awaiting editorial approval</h2><span>{contents.filter(c=>c.status==='draft').length} REQUESTS</span></div>{contents.filter(c=>c.status==='draft').length?contents.filter(c=>c.status==='draft').map(c=><div className="review-item" key={c.id}><div><span className="record-meta">S₂ / REVIEW</span><h3>{c.title}</h3><p>{composeCaption(c.caption,c.hashtags)}</p></div>{can('review.decide')&&<button className="primary small" disabled={busy} onClick={()=>approve(c.id)}><Check size={16}/> Approve</button>}</div>):<Empty title="Review queue is clear" body="Newly ingested content will appear here before it can be scheduled." onAction={()=>changeView('studio')} action="Open studio"/>}</section>}
       {view==='pulse'&&<div className="two-col"><section className="panel"><div className="panel-head"><h2>Delivery intelligence</h2><span>S₃ / FEEDBACK</span></div><div className="pulse-figure">{publications.filter(p=>p.status==='published').length}</div><p>Confirmed publication receipts</p><div className="divider-line"/><div className="mini-metrics"><span>Failed <b>{publications.filter(p=>p.status==='failed').length}</b></span><span>Needs reconciliation <b>{publications.filter(p=>p.status==='needs_reconcile').length}</b></span><span>Scheduled <b>{publications.filter(p=>p.status==='scheduled').length}</b></span></div></section>
         <section className="panel"><div className="panel-head"><h2>Platform analytics</h2><span>ROADMAP</span></div><div className="empty-graph"><Activity size={35}/><h3>Not yet connected</h3><p>Reach, impressions, engagement and attribution require per-provider scopes, metrics mapping, and a separate ingestion pipeline. No fabricated numbers.</p></div></section></div>}
-      {view==='library'&&<section className="panel"><div className="panel-head"><h2>Local media assets</h2><span>{assets.length} FILES</span></div>{assets.length?<div className="asset-grid">{assets.map(a=><div className="asset-tile" key={a.id}><div className="asset-preview"><ImageIcon size={30}/></div><strong>{a.name}</strong><small>{a.mime_type} · {(Number(a.bytes)/1024).toFixed(0)} KB</small></div>)}</div>:<Empty title="No media imported" body="Add JPEG, PNG or WebP files to an inbox folder and import it." onAction={()=>changeView('sources')} action="Open sources"/>}</section>}
+      {view==='library'&&<section className="panel"><div className="panel-head"><h2>Verified media library</h2><span>{media?`${media.length} OBJECTS`:'LOADING'}</span></div>
+        {can('content.create')&&<div className="path-box" style={{justifyContent:'space-between'}}><span><Library size={18}/> Upload is verified by content: type, size and dimensions are read from the bytes, never trusted from the filename.</span>
+          <label className="secondary small" style={{cursor:uploading?'wait':'pointer',margin:0}}>{uploading?'Uploading…':<><ArrowDownToLine size={15}/> Upload asset</>}
+            <input type="file" accept="image/*,video/mp4,video/quicktime" disabled={uploading} style={{display:'none'}} onChange={e=>{const f=e.target.files?.[0];if(f)uploadMedia(f);e.target.value='';}}/></label></div>}
+        {mediaError&&<div className="alert error" role="alert"><CircleAlert size={16}/>{mediaError}<button onClick={()=>setMediaError('')} aria-label="Dismiss error"><X size={15}/></button></div>}
+        {media===null?<div className="empty" aria-busy="true"><RefreshCw size={22}/><p>Loading workspace media…</p></div>
+          :media.length===0?<Empty title="No verified media yet" body="Upload a JPEG, PNG, WebP, GIF, MP4 or MOV, or import a content folder. Each asset is content-addressed and integrity-checked." onAction={()=>changeView('sources')} action="Open sources"/>
+          :<div className="asset-grid">{media.map(o=>{
+            const src=`/api/media/${o.id}?workspaceId=${workspaceId}`;
+            const presets=o.media_kind==='image'?['thumbnail','preview']:['poster','mp4_720'];
+            const dims=o.media_kind==='video'&&o.durationSeconds!=null?`${o.durationSeconds.toFixed(1)}s`:(o.width&&o.height?`${o.width}×${o.height}`:'—');
+            return <div className="asset-tile" key={o.id}><div className="asset-preview" style={{overflow:'hidden'}}>
+              {o.media_kind==='image'
+                // eslint-disable-next-line @next/next/no-img-element -- authenticated API-route bytes; next/image needs a custom loader for a private signed source
+                ? <img src={src} alt={`Preview of ${o.mime_type} asset ${dims}`} loading="lazy" style={{width:'100%',height:'100%',objectFit:'cover'}}/>
+                : <video src={src} controls preload="metadata" aria-label={`Video asset, ${dims}`} style={{width:'100%',height:'100%',objectFit:'cover'}}/>}
+            </div>
+            <strong>{o.media_kind==='image'?'Image':'Video'} · {dims}</strong>
+            <small>{o.mime_type} · {(o.byteSize/1024).toFixed(0)} KB · <span className="pill connected" style={{padding:'1px 6px'}}><ShieldCheck size={11}/> verified</span></small>
+            <div className="tag-row" style={{marginTop:6}}>{presets.map(p=>{
+              const existing=o.renditions.find(r=>r.preset===p);
+              const done=existing?.result_object_id;
+              const status=existing?(done?'completed':existing.job_status||'queued'):null;
+              return <span key={p} style={{display:'inline-flex',alignItems:'center',gap:4}}>
+                {!existing&&can('content.create')&&<button className="text-button" onClick={()=>requestRendition(o.id,p)}>{p}</button>}
+                {existing&&!done&&<span role="status" aria-live="polite" className="pill planned" style={{padding:'1px 6px'}}><Clock3 size={11}/> {p}: {status==='failed'?'failed':status==='retry_wait'?'retrying':status==='processing'?(existing.job_stage||'processing'):status}</span>}
+                {done&&<a className="text-button" href={`${src}&rendition=${existing!.id}`} target="_blank" rel="noreferrer">{p} <ExternalLink size={12}/></a>}
+              </span>;})}</div></div>;})}</div>}
+        {assets.length>0&&media!==null&&<p className="muted micro" style={{marginTop:12}}>{assets.length} legacy content asset(s) exist. Run <code>npm run remediate-media</code> to bind verified ones onto the immutable object store.</p>}
+      </section>}
       {view==='developer'&&<div className="two-col"><section className="panel"><div className="panel-head"><h2>Internal HTTP endpoints</h2><span>APP / V0.1</span></div><pre className="code-sample api-code">{`GET    /api/state\nPOST   /api/import\nPOST   /api/content\nPOST   /api/content/approve\nPOST   /api/publications\nDELETE /api/accounts\nGET    /api/oauth/start\nGET    /api/oauth/callback`}</pre><p className="muted">Authenticated, workspace-scoped application routes. Public /v1 API, SDK and webhooks are future deliverables.</p></section><section className="panel"><div className="panel-head"><h2>Developer principles</h2><span>CONTRACT</span></div>{[['Scoped access','Workspace authorization on every mutation'],['Secure credentials','AES-256-GCM encrypted platform tokens'],['Idempotence','Content hashes and publication keys'],['Delivery truth','Remote provider receipt before published status']].map(x=><div key={x[0]} className="principle"><CheckCircle2 size={16}/><div><strong>{x[0]}</strong><p>{x[1]}</p></div></div>)}</section></div>}
       {view==='settings'&&<div className="two-col"><section className="panel"><div className="panel-head"><h2>Workspace settings</h2><span>ACCESS</span></div><div className="settings-row"><span>Signed-in identity</span><strong>{data.user.email}</strong></div><div className="settings-row"><span>Workspace</span><strong>{ws?.name}</strong></div><div className="settings-row"><span>Editorial timezone</span><strong>{Intl.DateTimeFormat().resolvedOptions().timeZone}</strong></div><div className="settings-row"><span>Import path</span><code>content/inbox/{ws?.slug}</code></div><button className="secondary" onClick={async()=>{if(await mutate('/api/auth/logout'))window.location.href='/login';}}><LogOut size={16}/> Sign out</button></section><section className="panel"><div className="panel-head"><h2>Operational safeguards</h2><span>SECURITY</span></div><div className="principle"><ShieldCheck size={16}/><div><strong>Approval is a publish gate</strong><p>Only approved or explicitly pre-authorized content can reach the worker.</p></div></div><div className="principle"><ShieldCheck size={16}/><div><strong>No blind retries</strong><p>Ambiguous platform outcomes are marked for reconciliation.</p></div></div><div className="principle"><ShieldCheck size={16}/><div><strong>Deployment readiness</strong><p>See docs/engineering/PRODUCTION-READINESS.md before hosting.</p></div></div></section></div>}
       <footer className="app-footer"><span><span className="status-dot"/> LOCAL FIRST · CONTROLLED PUBLISHING</span><span>s2s2s / API v0.1</span></footer></main></div>

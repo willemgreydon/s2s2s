@@ -12,7 +12,9 @@ export async function login(page: Page) {
   await expect(page.getByRole('button', { name: 'Library' })).toBeVisible();
 }
 
-/** Switch to a nav view by its sidebar button label. */
+/** Switch to a view via the primary header navigation. Scoped to the nav landmark
+ *  so it is unambiguous even when a view (e.g. Overview) offers its own quick-links. */
 export async function goToView(page: Page, label: string) {
-  await page.getByRole('button', { name: label, exact: true }).click();
+  await page.getByRole('navigation', { name: 'Main navigation' })
+    .getByRole('button', { name: label, exact: true }).click();
 }

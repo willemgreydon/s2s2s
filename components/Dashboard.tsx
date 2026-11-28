@@ -1,10 +1,10 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, ArrowDownToLine, ArrowRight, CalendarDays, Check, CheckCircle2, ChevronDown,
   ChevronLeft, ChevronRight, CircleAlert, Clock3, Code2, ExternalLink, FileText, FolderInput, GitBranch,
   LayoutDashboard, Library, LogOut, Menu, Plus, RadioTower, RefreshCw, Send, Settings2,
   ShieldCheck, X, Zap } from 'lucide-react';
-import { CHANNELS,composeCaption } from '@/lib/shared/providers';
+import { CHANNELS,PUBLISHABLE,composeCaption } from '@/lib/shared/providers';
 import { roleHas, type Permission, type Role } from '@/lib/shared/permissions';
 
 type Workspace={id:string;name:string;slug:string;role:string};
@@ -25,6 +25,9 @@ const NAV:[View,string,React.ComponentType<{size?:number;strokeWidth?:number}>][
   ['review','Review',ShieldCheck],['pulse','Pulse',Activity],['library','Library',Library],
   ['developer','Developer',Code2],['settings','Settings',Settings2]
 ];
+// Public, documented per-platform caption ceilings — used only to show an honest
+// composer preview (truncation/over-limit), never to fabricate delivery outcomes.
+const CHAR_LIMITS:Record<string,number>={facebook:63206,instagram:2200,linkedin:3000,x:280,threads:500,tiktok:2200,youtube:5000,pinterest:500};
 const df=(value:string|null|undefined)=>value?new Intl.DateTimeFormat('en-GB',{
   day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(value)):'—';
 type Card={id:string;title:string;sub:string;status:string};
@@ -75,6 +78,7 @@ export default function Dashboard(){
   const [selectTx,setSelectTx]=useState<string|null>(null),[discovered,setDiscovered]=useState<{externalId:string;provider:string;accountType:string;displayName:string;username:string|null}[]>([]),[picks,setPicks]=useState<string[]>([]);
   const [media,setMedia]=useState<MediaObject[]|null>(null),[mediaError,setMediaError]=useState(''),[uploading,setUploading]=useState(false);
   const [calOffset,setCalOffset]=useState(0),[calDay,setCalDay]=useState<string|null>(null);
+  const [composerChannels,setComposerChannels]=useState<string[]>([]);
   const refresh=useCallback(async()=>{
     const res=await fetch('/api/state',{cache:'no-store'});
     if(res.status===401){window.location.href='/login';return;}
@@ -124,6 +128,12 @@ export default function Dashboard(){
   const events=useMemo(()=>data?.events.filter(e=>e.workspace_id===workspaceId)||[],[data,workspaceId]);
   const assets=useMemo(()=>data?.assets.filter(a=>a.workspace_id===workspaceId)||[],[data,workspaceId]);
   const selectedContent=contents.find(c=>c.id===scheduleId);
+  // Guard against silently discarding typed draft content (matches the confirm() pattern used for disconnect).
+  const closeComposer=()=>{if((title||caption||hashtags)&&!confirm('Discard this draft? Your unsaved text will be lost.'))return;setNewPost(false);};
+  // Production-quality dialog behaviour (focus trap/restore, Escape, scroll lock) for every overlay.
+  const navRef=useModal(sidebarOpen,()=>setSidebarOpen(false));
+  const composerRef=useModal(newPost,closeComposer);
+  const scheduleRef=useModal(scheduleId!=null,()=>setScheduleId(null));
   async function mutate(path:string,body?:unknown,method='POST'){
     setBusy(true);setError('');setNotice('');
     try {
@@ -136,6 +146,12 @@ export default function Dashboard(){
     finally{setBusy(false);}
   }
   function changeView(next:View){setView(next);setSidebarOpen(false);setError('');}
+  function openComposer(){
+    // Default the preview to the workspace's connected publishable platforms, else the shipped three.
+    const connected=[...new Set(accounts.filter(a=>a.status==='connected').map(a=>a.provider))].filter(p=>PUBLISHABLE.has(p));
+    setComposerChannels(connected.length?connected:['facebook','instagram','linkedin']);
+    setError('');setNotice('');setNewPost(true);setSidebarOpen(false);
+  }
   async function createPost(e:React.FormEvent){e.preventDefault();if(!ws)return;
     const result=await mutate('/api/content',{workspaceId,title,caption,hashtags});
     if(result){setNewPost(false);setTitle('');setCaption('');setHashtags('');setNotice('Draft created. Review before scheduling.');setView('studio');}}
@@ -204,16 +220,12 @@ export default function Dashboard(){
   const monthLabel=new Intl.DateTimeFormat('en-GB',{month:'long',year:'numeric'}).format(calBase);
   const calList=calDay?publications.filter(p=>dayKeyOf(p.scheduled_at)===calDay):publications;
   return <div className="app-layout">
-    <aside className={'sidebar '+(sidebarOpen?'open':'')}>
-      <div className="sidebar-head"><div className="wordmark">s2s2s<span>.</span></div><div className="sidebar-sub">SIGNAL SYSTEM / 001</div></div>
-      <div className="workspace-caption">WORKSPACE</div>
-      <div className="workspace-select"><span className="workspace-mark">S</span><select aria-label="Current workspace" value={workspaceId} onChange={e=>setWorkspaceId(e.target.value)}>{data.workspaces.map(w=><option value={w.id} key={w.id}>{w.name}</option>)}</select><ChevronDown size={15}/></div>
-      <nav aria-label="Main navigation" className="main-nav">{NAV.map(([key,label,Icon])=><button key={key} className={view===key?'active':''} onClick={()=>changeView(key)}><Icon size={18} strokeWidth={1.7}/><span>{label}</span>{key==='review'&&contents.some(c=>c.status==='draft')?<em>{contents.filter(c=>c.status==='draft').length}</em>:null}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="sidebar-status"><span className="status-dot"/>LOCAL WORKSPACE</div><div className="sidebar-credit">A MITTERBERGER:LAB PRODUCT</div></div>
-    </aside>
-    {sidebarOpen&&<button className="scrim" aria-label="Close menu" onClick={()=>setSidebarOpen(false)}/>}
-    <div className="main-frame"><header className="topbar"><div className="top-left"><button className="menu-btn" aria-label="Open menu" onClick={()=>setSidebarOpen(true)}><Menu size={21}/></button><span className="top-logo">s2s2s.</span><span className="slash">/</span><span className="top-workspace">{ws?.name||'Workspace'}</span><span className="slash">/</span><span className="top-view">{view}</span></div>
-      <div className="top-actions"><span className="top-health"><span className="status-dot"/> SYSTEM ONLINE</span><button className="icon-button" title="Refresh" aria-label="Refresh" onClick={()=>refresh().catch(e=>setError(String(e)))}><RefreshCw size={17}/></button>{can('content.create')&&<button className="primary small" onClick={()=>setNewPost(true)}><Plus size={16}/> New signal</button>}</div></header>
+    <header className="topbar"><div className="top-left">
+      <button className="menu-btn" aria-label="Open menu" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(true)}><Menu size={22}/></button>
+      <span className="top-logo">s2s2s.</span>
+      <div className="workspace-select" title="Current workspace"><span className="workspace-mark">S</span><select aria-label="Current workspace" value={workspaceId} onChange={e=>setWorkspaceId(e.target.value)}>{data.workspaces.map(w=><option value={w.id} key={w.id}>{w.name}</option>)}</select><ChevronDown size={14}/></div></div>
+      <div className="top-actions"><span className="top-health"><span className="status-dot"/> SYSTEM ONLINE</span><button className="icon-button" title="Refresh" aria-label="Refresh" onClick={()=>refresh().catch(e=>setError(String(e)))}><RefreshCw size={17}/></button>{can('content.create')&&<button className="primary small" onClick={openComposer}><Plus size={16}/> New signal</button>}</div></header>
+    <nav className="nav-bar" aria-label="Main navigation">{NAV.map(([key,label,Icon])=><button key={key} className={'nav-tab '+(view===key?'active':'')} aria-current={view===key?'page':undefined} onClick={()=>changeView(key)}><Icon size={16} strokeWidth={1.8}/><span>{label}</span>{key==='review'&&contents.some(c=>c.status==='draft')?<em>{contents.filter(c=>c.status==='draft').length}</em>:null}</button>)}</nav>
       <main className="content-area"><div className="page-head"><div><Label>SYSTEM / {view.toUpperCase()}</Label><h1>{({overview:'Signal intelligence',sources:'Sources',studio:'Content studio',flow:'Signal flow',calendar:'Publication calendar',channels:'Connected channels',review:'Editorial review',pulse:'Performance pulse',library:'Asset library',developer:'Developer interface',settings:'System settings'} as Record<View,string>)[view]}</h1></div><span className="system-id">SYSTEM ID / S.001</span></div>
       {error&&<div className="alert error" role="alert"><CircleAlert size={18}/>{error}<button onClick={()=>setError('')} aria-label="Dismiss"><X size={16}/></button></div>}
       {notice&&<div className="alert success" role="status"><CheckCircle2 size={18}/>{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss"><X size={16}/></button></div>}
@@ -238,7 +250,7 @@ export default function Dashboard(){
       {view==='sources'&&<div className="two-col"><section className="panel"><div className="panel-head"><h2>Folder ingestion</h2><span>S₁ / SOURCE</span></div><p className="lead">Turn local folders of captions, hashtags, and creative assets into traceable drafts.</p><div className="path-box"><FolderInput size={18}/><code>content/inbox/{ws?.slug}/</code></div>
         <pre className="code-sample">{`my-campaign/\n├── post.json\n├── caption.md\n├── hashtags.txt\n└── assets/\n    └── cover.jpg`}</pre><p className="muted">The worker can scan every 30 seconds. Unchanged folders are skipped via a content fingerprint.</p><button className="primary" disabled={busy} onClick={importNow}><ArrowDownToLine size={17}/> {busy?'Scanning…':'Import folders now'}</button></section>
         <section className="panel"><div className="panel-head"><h2>Ingestion principles</h2><span>POLICY / V1</span></div><div className="principle"><span>01</span><div><strong>Source integrity</strong><p>Captions and tags are preserved. Uploaded files are copied into local media storage.</p></div></div><div className="principle"><span>02</span><div><strong>Review by default</strong><p>Imported posts remain drafts until an owner approves them.</p></div></div><div className="principle"><span>03</span><div><strong>Authorized automation</strong><p>Automated scheduling needs an explicit global switch, post opt-in, and exact account IDs.</p></div></div><div className="divider-line"/><h3>Latest imported signals</h3>{contents.filter(c=>c.source_path).slice(0,5).map(c=><div className="list-row" key={c.id}><strong>{c.title}</strong><StatePill value={c.status}/></div>)}</section></div>}
-      {view==='studio'&&<section className="panel"><div className="panel-head"><h2>Content records</h2><span>{contents.length} RECORDS</span></div>{contents.length?contents.map(c=><div className="content-record" key={c.id}><div className="record-top"><div><span className="record-meta">{c.source_path?'FOLDER / '+c.source_path:'MANUAL / S₂'}</span><h3>{c.title}</h3></div><StatePill value={c.status}/></div><p>{c.caption}</p><div className="tag-row">{c.hashtags.map(t=><span key={t}>#{t}</span>)}</div><div className="record-bottom"><span>{df(c.created_at)}</span><div>{c.status==='draft'&&can('review.decide')&&<button className="secondary small" disabled={busy} onClick={()=>approve(c.id)}><Check size={14}/> Approve</button>}{['approved','scheduled'].includes(c.status)&&can('publications.schedule')&&<button className="primary small" onClick={()=>{setScheduleId(c.id);setSelectedAccounts([]);}}><CalendarDays size={14}/> Schedule</button>}</div></div></div>):<Empty title="Your studio is empty" body="Create a signal or import a folder of post assets and text." onAction={()=>setNewPost(true)} action="Create draft"/>}</section>}
+      {view==='studio'&&<section className="panel"><div className="panel-head"><h2>Content records</h2>{can('content.create')?<button className="text-button" onClick={openComposer}>Compose <Plus size={13}/></button>:<span>{contents.length} RECORDS</span>}</div>{contents.length?contents.map(c=><div className="content-record" key={c.id}><div className="record-top"><div><span className="record-meta">{c.source_path?'FOLDER / '+c.source_path:'MANUAL / S₂'}</span><h3>{c.title}</h3></div><StatePill value={c.status}/></div><p>{c.caption}</p><div className="tag-row">{c.hashtags.map(t=><span key={t}>#{t}</span>)}</div><div className="record-bottom"><span>{df(c.created_at)}</span><div>{c.status==='draft'&&can('review.decide')&&<button className="secondary small" disabled={busy} onClick={()=>approve(c.id)}><Check size={14}/> Approve</button>}{['approved','scheduled'].includes(c.status)&&can('publications.schedule')&&<button className="primary small" onClick={()=>{setScheduleId(c.id);setSelectedAccounts([]);}}><CalendarDays size={14}/> Schedule</button>}</div></div></div>):<Empty title="Your studio is empty" body="Create a signal or import a folder of post assets and text." onAction={()=>setNewPost(true)} action="Create draft"/>}</section>}
       {view==='flow'&&<div className="flow-view"><div className="panel flow-canvas"><div className="panel-head"><h2>Signal-to-signal lifecycle</h2><span>S₁ → S₂ → S₃ → FEEDBACK</span></div><SignalArtwork/><div className="flow-labels"><span>S₁ SOURCE</span><span>S₂ SYNTHESIS</span><span>S₃ SOCIAL</span></div></div>
         <div className="lifecycle-board">{lanes.map(l=><section className="panel lane" key={l.key}><div className="lane-head"><h3>{l.title}</h3><span className="lane-count">{l.cards.length}</span></div>
           {l.cards.length?<>{l.cards.slice(0,8).map(c=><button className="lane-card" key={c.id} onClick={()=>changeView(l.to)}><strong>{c.title}</strong><div className="lane-card-foot"><small>{c.sub}</small><StatePill value={c.status}/></div></button>)}{l.cards.length>8&&<button className="text-button" onClick={()=>changeView(l.to)}>+{l.cards.length-8} more <ArrowRight size={13}/></button>}</>
@@ -300,16 +312,61 @@ export default function Dashboard(){
       </section>}
       {view==='developer'&&<div className="two-col"><section className="panel"><div className="panel-head"><h2>Internal HTTP endpoints</h2><span>APP / V0.1</span></div><pre className="code-sample api-code">{`GET    /api/state\nPOST   /api/import\nPOST   /api/content\nPOST   /api/content/approve\nPOST   /api/publications\nDELETE /api/accounts\nGET    /api/oauth/start\nGET    /api/oauth/callback`}</pre><p className="muted">Authenticated, workspace-scoped application routes. Public /v1 API, SDK and webhooks are future deliverables.</p></section><section className="panel"><div className="panel-head"><h2>Developer principles</h2><span>CONTRACT</span></div>{[['Scoped access','Workspace authorization on every mutation'],['Secure credentials','AES-256-GCM encrypted platform tokens'],['Idempotence','Content hashes and publication keys'],['Delivery truth','Remote provider receipt before published status']].map(x=><div key={x[0]} className="principle"><CheckCircle2 size={16}/><div><strong>{x[0]}</strong><p>{x[1]}</p></div></div>)}</section></div>}
       {view==='settings'&&<div className="two-col"><section className="panel"><div className="panel-head"><h2>Workspace settings</h2><span>ACCESS</span></div><div className="settings-row"><span>Signed-in identity</span><strong>{data.user.email}</strong></div><div className="settings-row"><span>Workspace</span><strong>{ws?.name}</strong></div><div className="settings-row"><span>Editorial timezone</span><strong>{Intl.DateTimeFormat().resolvedOptions().timeZone}</strong></div><div className="settings-row"><span>Import path</span><code>content/inbox/{ws?.slug}</code></div><button className="secondary" onClick={async()=>{if(await mutate('/api/auth/logout'))window.location.href='/login';}}><LogOut size={16}/> Sign out</button></section><section className="panel"><div className="panel-head"><h2>Operational safeguards</h2><span>SECURITY</span></div><div className="principle"><ShieldCheck size={16}/><div><strong>Approval is a publish gate</strong><p>Only approved or explicitly pre-authorized content can reach the worker.</p></div></div><div className="principle"><ShieldCheck size={16}/><div><strong>No blind retries</strong><p>Ambiguous platform outcomes are marked for reconciliation.</p></div></div><div className="principle"><ShieldCheck size={16}/><div><strong>Deployment readiness</strong><p>See docs/engineering/PRODUCTION-READINESS.md before hosting.</p></div></div></section></div>}
-      <footer className="app-footer"><span><span className="status-dot"/> LOCAL FIRST · CONTROLLED PUBLISHING</span><span>s2s2s / API v0.1</span></footer></main></div>
-    {newPost&&<div className="modal-layer"><div className="modal-backdrop" onClick={()=>setNewPost(false)}/><form className="modal" onSubmit={createPost}><div className="modal-head"><div><Label>S₂ / STUDIO</Label><h2>New signal</h2></div><button type="button" className="icon-button" onClick={()=>setNewPost(false)} aria-label="Close"><X size={20}/></button></div>
-      <label>Title<input required maxLength={180} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Campaign / announcement"/></label>
-      <label>Caption<textarea required rows={6} maxLength={10000} value={caption} onChange={e=>setCaption(e.target.value)} placeholder="What should your audience know?"/></label>
-      <label>Hashtags <span className="muted">(space or comma separated)</span><input value={hashtags} onChange={e=>setHashtags(e.target.value)} placeholder="#automation #designops #innovation"/></label><div className="modal-actions"><button type="button" className="secondary" onClick={()=>setNewPost(false)}>Cancel</button><button type="submit" disabled={busy} className="primary"><Plus size={16}/> Save draft</button></div></form></div>}
-    {scheduleId&&selectedContent&&<div className="modal-layer"><div className="modal-backdrop" onClick={()=>setScheduleId(null)}/><form className="modal" onSubmit={schedule}><div className="modal-head"><div><Label>S₃ / PUBLISH</Label><h2>Schedule publication</h2></div><button type="button" className="icon-button" onClick={()=>setScheduleId(null)} aria-label="Close"><X size={20}/></button></div><p className="muted">{selectedContent.title}</p>
+      <footer className="app-footer"><span><span className="status-dot"/> LOCAL FIRST · CONTROLLED PUBLISHING</span><span>s2s2s / API v0.1</span></footer></main>
+    {sidebarOpen&&<div className="mobile-nav" ref={navRef} role="dialog" aria-modal="true" aria-label="Navigation menu">
+      <div className="mobile-nav-head"><span className="top-logo">s2s2s.</span><button className="icon-button" aria-label="Close menu" onClick={()=>setSidebarOpen(false)}><X size={22}/></button></div>
+      <div className="workspace-select"><span className="workspace-mark">S</span><select aria-label="Current workspace" value={workspaceId} onChange={e=>setWorkspaceId(e.target.value)}>{data.workspaces.map(w=><option value={w.id} key={w.id}>{w.name}</option>)}</select><ChevronDown size={16}/></div>
+      <nav className="mobile-nav-list" aria-label="Main navigation">{NAV.map(([key,label,Icon])=><button key={key} className={view===key?'active':''} aria-current={view===key?'page':undefined} onClick={()=>changeView(key)}><Icon size={20} strokeWidth={1.7}/><span>{label}</span>{key==='review'&&contents.some(c=>c.status==='draft')?<em>{contents.filter(c=>c.status==='draft').length}</em>:null}</button>)}</nav>
+      <div className="mobile-nav-foot"><span className="sidebar-status"><span className="status-dot"/> LOCAL WORKSPACE</span><span className="sidebar-credit">A MITTERBERGER:LAB PRODUCT</span></div></div>}
+    {newPost&&<div className="modal-layer" ref={composerRef}><div className="modal-backdrop" onClick={closeComposer}/><form className="modal composer" role="dialog" aria-modal="true" aria-label="Compose signal" onSubmit={createPost}><div className="modal-head"><div><Label>S₂ / EDITORIAL STUDIO</Label><h2>Compose signal</h2></div><button type="button" className="icon-button" onClick={closeComposer} aria-label="Close"><X size={20}/></button></div>
+      {error&&<div className="alert error" role="alert"><CircleAlert size={16}/>{error}</div>}
+      <div className="composer-body">
+        <div className="composer-form">
+          <label>Title<input required maxLength={180} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Campaign / announcement"/></label>
+          <label>Caption <span className="muted">{caption.length}</span><textarea required rows={7} maxLength={10000} value={caption} onChange={e=>setCaption(e.target.value)} placeholder="Compose once — preview it on every channel before it ships."/></label>
+          <label>Hashtags <span className="muted">(space or comma separated)</span><input value={hashtags} onChange={e=>setHashtags(e.target.value)} placeholder="#automation #designops #innovation"/></label>
+          <fieldset className="channel-chips"><legend>Preview channels</legend>{CHANNELS.map(ch=>{const on=composerChannels.includes(ch.id);return <button type="button" key={ch.id} className={'chip '+(on?'on':'')} aria-pressed={on} onClick={()=>setComposerChannels(x=>on?x.filter(t=>t!==ch.id):[...x,ch.id])}><span className="chip-mark">{ch.name.slice(0,2).toUpperCase()}</span>{ch.name}{ch.mode!=='supported'&&<span className="chip-note">planned</span>}</button>;})}</fieldset>
+        </div>
+        <div className="composer-preview"><Label>LIVE PREVIEW</Label>
+          {composerChannels.length?composerChannels.map(id=>{const ch=CHANNELS.find(c=>c.id===id);const body=composeCaption(caption,hashtags.split(/[\s,]+/).filter(Boolean));const limit=CHAR_LIMITS[id];const over=limit?body.length-limit:0;
+            return <div className="channel-preview" key={id}><div className="cp-head"><span className="chip-mark">{ch?.name.slice(0,2).toUpperCase()}</span><strong>{ch?.name}</strong>{limit?<span className={'cp-count'+(over>0?' over':'')}>{body.length}{limit<10000?` / ${limit}`:''}</span>:null}</div>
+              <p className="cp-body">{body?(over>0?body.slice(0,limit):body):<span className="muted">Your composed post appears here…</span>}{over>0?<span className="cp-trunc"> …+{over} over limit</span>:null}</p></div>;})
+            :<p className="muted micro">Select at least one channel to preview.</p>}
+          <p className="helper-note">Previews show how the shared post renders per platform. The draft is saved channel-agnostic — choose destination accounts when you schedule.</p>
+        </div>
+      </div>
+      <div className="modal-actions"><button type="button" className="secondary" onClick={closeComposer}>Cancel</button><button type="submit" disabled={busy} className="primary"><Plus size={16}/> {busy?'Saving…':'Save draft'}</button></div></form></div>}
+    {scheduleId&&selectedContent&&<div className="modal-layer" ref={scheduleRef}><div className="modal-backdrop" onClick={()=>setScheduleId(null)}/><form className="modal" role="dialog" aria-modal="true" aria-label="Schedule publication" onSubmit={schedule}><div className="modal-head"><div><Label>S₃ / PUBLISH</Label><h2>Schedule publication</h2></div><button type="button" className="icon-button" onClick={()=>setScheduleId(null)} aria-label="Close"><X size={20}/></button></div><p className="muted">{selectedContent.title}</p>
+      {error&&<div className="alert error" role="alert"><CircleAlert size={16}/>{error}</div>}
       <label>Publish at ({Intl.DateTimeFormat().resolvedOptions().timeZone})<input required type="datetime-local" value={scheduleTime} onChange={e=>setScheduleTime(e.target.value)}/></label>
       <fieldset className="account-select"><legend>Destination accounts</legend>{accounts.filter(a=>a.status==='connected').length?accounts.filter(a=>a.status==='connected').map(a=><label key={a.id}><input type="checkbox" checked={selectedAccounts.includes(a.id)} onChange={e=>setSelectedAccounts(x=>e.target.checked?[...x,a.id]:x.filter(t=>t!==a.id))}/><span>{a.display_name}<small>{a.provider}</small></span></label>):<p className="muted">No connected accounts. Connect one under Channels.</p>}</fieldset>
       <p className="helper-note">Every selected account creates an independent tracked publication. Publishing is irreversible on the destination platform.</p><div className="modal-actions"><button className="secondary" type="button" onClick={()=>setScheduleId(null)}>Cancel</button><button className="primary" type="submit" disabled={busy||!selectedAccounts.length||!scheduleTime}><CalendarDays size={16}/> Schedule</button></div></form></div>}
   </div>;
+}
+// Shared dialog behaviour for every overlay: move focus into the dialog and trap
+// Tab within it, dismiss on Escape, restore focus to the opener on close, and lock
+// background scroll while open. No dependency — the three overlays keep their markup.
+function useModal(open:boolean,onClose:()=>void){
+  const ref=useRef<HTMLDivElement>(null);
+  const closeRef=useRef(onClose);
+  useEffect(()=>{closeRef.current=onClose;});
+  useEffect(()=>{if(!open)return;
+    const opener=document.activeElement as HTMLElement|null;
+    const items=()=>{const n=ref.current;return n?Array.from(n.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter(el=>el.offsetParent!==null):[];};
+    items()[0]?.focus();
+    const onKey=(e:KeyboardEvent)=>{
+      if(e.key==='Escape'){e.preventDefault();closeRef.current();return;}
+      if(e.key!=='Tab')return;
+      const f=items();if(!f.length)return;
+      const first=f[0],last=f[f.length-1];
+      if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+      else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+    };
+    document.addEventListener('keydown',onKey);
+    const prevOverflow=document.body.style.overflow;document.body.style.overflow='hidden';
+    return()=>{document.removeEventListener('keydown',onKey);document.body.style.overflow=prevOverflow;opener?.focus?.();};
+  },[open]);
+  return ref;
 }
 function Empty({title,body,onAction,action}:{title:string;body:string;onAction:()=>void;action:string}){
   return <div className="empty"><Zap size={25}/><h3>{title}</h3><p>{body}</p><button className="secondary small" onClick={onAction}>{action}<ArrowRight size={14}/></button></div>;

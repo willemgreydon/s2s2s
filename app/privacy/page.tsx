@@ -25,8 +25,8 @@ export default function Privacy() {
         <h2>1. Operator</h2>
         <p>
           The Service is operated by <code>[OPERATOR LEGAL NAME — TO BE VERIFIED]</code>
-          {' '}(&ldquo;we&rdquo;), <code>[LEGAL ENTITY TYPE / REGISTRATION — TO BE VERIFIED]</code>,
-          at <code>[POSTAL ADDRESS — TO BE VERIFIED]</code>. The Service is reachable at
+          {' '}(&ldquo;we&rdquo;), a private individual running this as a non-commercial project
+          (not a registered company), at <code>[POSTAL ADDRESS — TO BE VERIFIED]</code>. The Service is reachable at
           {' '}<code>https://s2s2s.mitterbergerlab.at</code>.
         </p>
 

@@ -1,6 +1,7 @@
 import { pool, q } from '../lib/server/db';
 import { importFolders } from '../lib/server/importer';
 import { executePublication } from '../lib/server/publisher';
+import { cleanupAuthAttempts } from '../lib/server/throttle';
 import { loadServerEnv, publishingEnabled } from '../lib/server/env';
 const wait=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 let stopping=false;
@@ -22,7 +23,7 @@ async function main() {
   loadServerEnv();
   const canPublish=publishingEnabled();
   console.log(`s2s2s worker online. Publishing ${canPublish?'ENABLED':'DISABLED (fail-closed; no targets will be claimed or posted)'}. Safe mode: no automatic retry after uncertain provider outcomes.`);
-  let lastImport=0;
+  let lastImport=0, lastCleanup=0;
   while(!stopping) {
     try {
       if(process.env.FOLDER_AUTO_IMPORT==='true' && Date.now()-lastImport>30000) {
@@ -30,6 +31,7 @@ async function main() {
         imported.filter(x=>x.outcome!=='unchanged').forEach(x=>console.log('import',x));
         lastImport=Date.now();
       }
+      if(Date.now()-lastCleanup>300000) { await cleanupAuthAttempts(); lastCleanup=Date.now(); }
       // Fail-closed: when publishing is disabled, never claim a target (no DB mutation, no provider call).
       if (canPublish) {
         const target=await claim();

@@ -18,7 +18,7 @@ async function main() {
     const id = crypto.randomUUID();
     await pool.query(`INSERT INTO workspaces(id,slug,name) VALUES($1,$2,$3) ON CONFLICT(slug) DO NOTHING`,[id,slug,name]);
     const ws = await pool.query<{id:string}>('SELECT id FROM workspaces WHERE slug=$1',[slug]);
-    await pool.query('INSERT INTO memberships(user_id,workspace_id,role) VALUES($1,$2,\'owner\') ON CONFLICT DO NOTHING',
+    await pool.query('INSERT INTO memberships(user_id,workspace_id,role) VALUES($1,$2,\'OWNER\') ON CONFLICT DO NOTHING',
       [userId,ws.rows[0].id]);
   }
   console.log(`Database ready; owner ${email}; workspaces: ${brands.map(x=>x[0]).join(', ')}`);

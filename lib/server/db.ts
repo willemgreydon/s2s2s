@@ -15,3 +15,27 @@ export async function logEvent(workspaceId: string, kind: string, detail: string
   await q('INSERT INTO events(id,workspace_id,kind,detail,subject_id) VALUES($1,$2,$3,$4,$5)',
     [crypto.randomUUID(),workspaceId,kind,detail,subjectId ?? null]);
 }
+
+export type AuditEntry = {
+  type: string;            // stable event identifier, e.g. 'auth.failed'
+  actorId?: string | null; // acting user, when known
+  workspaceId?: string | null;
+  subjectId?: string | null;
+  correlationId?: string | null;
+  outcome?: string | null; // sanitized metadata only — never secrets/tokens/PII beyond identifiers
+  detail?: string;
+};
+
+/**
+ * Append a structured security audit event. Append-only by application
+ * convention. Never pass passwords, session tokens, OAuth tokens or raw
+ * recovery credentials in any field.
+ */
+export async function audit(e: AuditEntry) {
+  await q(
+    `INSERT INTO events(id,workspace_id,kind,detail,subject_id,actor_id,correlation_id,outcome)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [crypto.randomUUID(), e.workspaceId ?? null, e.type, e.detail ?? '', e.subjectId ?? null,
+     e.actorId ?? null, e.correlationId ?? null, e.outcome ?? null]
+  );
+}

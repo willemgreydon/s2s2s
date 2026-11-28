@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { assertSameOrigin, assertWorkspace, requireUser, responseError } from '@/lib/server/auth';
+import { assertSameOrigin, requirePermission, requireUser, responseError } from '@/lib/server/auth';
 import { logEvent, q } from '@/lib/server/db';
 import { normalizedHashtags } from '@/lib/server/importer';
 export const runtime='nodejs';
@@ -10,7 +10,7 @@ export async function POST(request:Request) {
     await assertSameOrigin();const user=await requireUser();
     const parsed=schema.safeParse(await request.json());
     if(!parsed.success) throw new Error('INVALID_INPUT');
-    const data=parsed.data; await assertWorkspace(user.id,data.workspaceId);
+    const data=parsed.data; await requirePermission(user.id,data.workspaceId,'content.create');
     const id=crypto.randomUUID();
     await q('INSERT INTO content(id,workspace_id,title,caption,hashtags) VALUES($1,$2,$3,$4,$5)',
       [id,data.workspaceId,data.title,data.caption,normalizedHashtags(data.hashtags)]);

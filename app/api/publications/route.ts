@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { assertSameOrigin, assertWorkspace, requireUser, responseError } from '@/lib/server/auth';
+import { assertSameOrigin, requirePermission, requireUser, responseError } from '@/lib/server/auth';
 import { q, logEvent } from '@/lib/server/db';
 import { PUBLISHABLE } from '@/lib/shared/providers';
 import { validatePublishTarget } from '@/lib/shared/capabilities';
@@ -10,7 +10,7 @@ export async function POST(request:Request) {
   try {
     await assertSameOrigin();const user=await requireUser();
     const parsed=schema.safeParse(await request.json());if(!parsed.success) throw new Error('INVALID_INPUT');
-    const data=parsed.data;await assertWorkspace(user.id,data.workspaceId);
+    const data=parsed.data;await requirePermission(user.id,data.workspaceId,'publications.schedule');
     const content=(await q<{status:string;caption:string;hashtags:string[]}>('SELECT status,caption,hashtags FROM content WHERE id=$1 AND workspace_id=$2',
       [data.contentId,data.workspaceId])).rows[0];
     if(!content || !['approved','scheduled'].includes(content.status)) throw new Error('INVALID_INPUT');

@@ -59,6 +59,8 @@ jobs:
         run: npm run db:migrate
       - name: Migrate is idempotent (re-run applies nothing)
         run: npm run db:migrate
+      - name: Adversarial authorization & isolation tests (real Postgres)
+        run: npm run test:integration
       - name: Production build
         run: npm run build
       - name: Dependency audit (high severity, non-blocking)

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { requireUser, assertWorkspace } from '@/lib/server/auth';
+import { requireUser, requirePermission } from '@/lib/server/auth';
 import { q } from '@/lib/server/db';
 import { sha256 } from '@/lib/server/security';
 export const runtime='nodejs';
@@ -34,5 +34,6 @@ export async function GET(request:Request) {
 }
 async function assertAccess(userId:string,workspaceId:string) {
   if(!/^[0-9a-f-]{36}$/i.test(workspaceId)) return false;
-  return (await q('SELECT 1 FROM memberships WHERE user_id=$1 AND workspace_id=$2',[userId,workspaceId])).rowCount===1;
+  // Connecting a provider account is channel management, not mere membership.
+  return await requirePermission(userId,workspaceId,'channels.manage').then(()=>true,()=>false);
 }

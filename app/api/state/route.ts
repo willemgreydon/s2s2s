@@ -4,8 +4,8 @@ export const runtime='nodejs';export const dynamic='force-dynamic';
 export async function GET() {
   try {
     const user=await requireUser();
-    const workspaces=(await q<{id:string;slug:string;name:string}>(`SELECT w.id,w.slug,w.name FROM workspaces w
-      JOIN memberships m ON m.workspace_id=w.id WHERE m.user_id=$1 ORDER BY w.name`,[user.id])).rows;
+    const workspaces=(await q<{id:string;slug:string;name:string;role:string}>(`SELECT w.id,w.slug,w.name,m.role FROM workspaces w
+      JOIN memberships m ON m.workspace_id=w.id WHERE m.user_id=$1 AND m.status='active' ORDER BY w.name`,[user.id])).rows;
     const ids=workspaces.map(w=>w.id);
     const [contents,accounts,publications,events,assets]=await Promise.all([
       q(`SELECT id,workspace_id,title,caption,hashtags,status,source_path,created_at FROM content

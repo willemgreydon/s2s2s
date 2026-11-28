@@ -7,7 +7,7 @@ Status legend: `done` · `in-progress` · `planned`.
 | # | Phase | Status |
 |---|-------|--------|
 | 01 | Engineering Baseline | **done** |
-| 02 | Identity & Workspace Isolation | planned |
+| 02 | Identity & Workspace Isolation | **done** |
 | 03 | Content Domain Architecture | planned |
 | 04 | Reliable Publishing Engine | planned |
 | 05 | Provider Authorization | planned |
@@ -30,11 +30,12 @@ Status legend: `done` · `in-progress` · `planned`.
 - **Deliverables:** git repo + lockfile; typed env layer; fail-closed publishing gate + test; versioned migrations + seed; ESLint; GitHub Actions CI; engineering docs.
 - **Acceptance:** typecheck/lint/test/build pass; migrations + seed verified on real Postgres; worker starts in safe mode; publishing disabled by default and proven. **All met** — see `PHASE-01-REPORT.md`.
 
-## 02 — Identity & Workspace Isolation
+## 02 — Identity & Workspace Isolation — done
 - **Objective:** secure auth, roles, sessions, strict per-workspace authorization.
 - **Dependencies:** 01.
-- **Deliverables:** hardened session lifecycle (reset/recovery, invitations), role-based workspace authz, login throttling, CSRF/security headers, auth audit events.
-- **Acceptance:** negative multi-tenant isolation tests pass; authz enforced on every workspace-scoped route; throttling + headers verified.
+- **Deliverables:** hardened session lifecycle (revocable, sliding + absolute lifetime, disable/password-change revocation), 6-role typed permission model + centralized `requirePermission`, DB-level cross-workspace composite FKs, login throttling, CSP + security headers, structured auth audit events, admin onboarding/recovery CLI.
+- **Acceptance:** **All met** — adversarial authorization & isolation tests pass against real Postgres (13 integration + 7 new unit), authz enforced on every workspace-scoped mutation, throttling + CSP verified, worker still fail-closed. See `PHASE-02-REPORT.md`.
+- **Documented release blocker (does not gate phase):** MFA not yet implemented — required before unrestricted internet-facing deployment (see `docs/security/SECURITY.md`).
 
 ## 03 — Content Domain Architecture
 - **Objective:** immutable content revisions, channel variants, campaigns, approval binding.

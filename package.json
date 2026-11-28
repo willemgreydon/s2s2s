@@ -13,12 +13,14 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "tsx --test tests/*.test.ts",
+    "test:integration": "tsx --test tests/*.integration.ts",
     "db:migrate": "node --env-file-if-exists=.env.local --import tsx scripts/migrate.ts",
     "db:setup": "node --env-file-if-exists=.env.local --import tsx scripts/migrate.ts && node --env-file-if-exists=.env.local --import tsx scripts/setup-db.ts",
     "db:reset": "node --env-file-if-exists=.env.local --import tsx scripts/migrate.ts --reset",
     "worker": "node --env-file-if-exists=.env.local --import tsx worker/index.ts",
     "worker:dev": "node --env-file-if-exists=.env.local --watch --import tsx worker/index.ts",
-    "importer": "node --env-file-if-exists=.env.local --import tsx scripts/import-once.ts"
+    "importer": "node --env-file-if-exists=.env.local --import tsx scripts/import-once.ts",
+    "admin": "node --env-file-if-exists=.env.local --import tsx scripts/admin.ts"
   },
   "dependencies": {
     "next": "^16.0.0",

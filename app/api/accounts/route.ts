@@ -1,12 +1,12 @@
 import { z } from 'zod';
-import { assertSameOrigin, assertWorkspace, requireUser, responseError } from '@/lib/server/auth';
+import { assertSameOrigin, requirePermission, requireUser, responseError } from '@/lib/server/auth';
 import { q, logEvent } from '@/lib/server/db';
 export const runtime='nodejs';
 export async function DELETE(request:Request) {
   try {
     await assertSameOrigin();const user=await requireUser();
     const data=z.object({workspaceId:z.uuid(),accountId:z.uuid()}).parse(await request.json());
-    await assertWorkspace(user.id,data.workspaceId);
+    await requirePermission(user.id,data.workspaceId,'channels.manage');
     // Pending jobs are canceled first; published receipts remain for audit by default.
     await q(`UPDATE publication_targets SET status='canceled' WHERE workspace_id=$1 AND account_id=$2
       AND status='scheduled'`,[data.workspaceId,data.accountId]);

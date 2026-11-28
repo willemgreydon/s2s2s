@@ -13,8 +13,7 @@ import { loadObject } from './access';
 // never logged by callers. No unrestricted/public object URLs are ever minted.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const OPS = ['provider_fetch', 'preview', 'download'] as const;
-export type DeliveryOperation = (typeof OPS)[number];
+export type DeliveryOperation = 'provider_fetch' | 'preview' | 'download';
 export type DeliveryGrant = { id: string; url: string; expiresAt: string };
 
 /** Mint a scoped delivery grant for one immutable object. A `provider_fetch`

@@ -95,7 +95,7 @@ export async function inspectImage(buf: Buffer): Promise<Inspection> {
 }
 
 type FfprobeStream = { codec_type?: string; codec_name?: string; width?: number; height?: number; r_frame_rate?: string };
-type FfprobeOut = { format?: { duration?: string; format_name?: string }; streams?: FfprobeStream[] };
+type FfprobeOut = { format?: { duration?: string; format_name?: string; tags?: { major_brand?: string } }; streams?: FfprobeStream[] };
 
 /** Inspect a video FILE (path) with ffprobe. Bytes are NOT loaded into memory. */
 export async function inspectVideoFile(path: string): Promise<Inspection> {
@@ -120,7 +120,13 @@ export async function inspectVideoFile(path: string): Promise<Inspection> {
   const width = v.width ?? 0, height = v.height ?? 0;
   if (width > VIDEO_LIMITS.maxWidth || height > VIDEO_LIMITS.maxHeight) throw new MediaRejected(`video exceeds ${VIDEO_LIMITS.maxWidth}x${VIDEO_LIMITS.maxHeight}`);
   const container = data.format?.format_name ?? '';
-  const mime = container.includes('mov') || container.includes('qt') ? 'video/quicktime' : 'video/mp4';
+  // ISO-BMFF demuxers share one format_name ('mov,mp4,m4a,3gp,3g2,mj2'), so it
+  // can't distinguish MP4 from MOV. major_brand is the authoritative signal
+  // ('qt  ' => QuickTime, anything else ISO => MP4); fall back to name only if absent.
+  const brand = (data.format?.tags?.major_brand ?? '').toLowerCase();
+  const mime = brand.startsWith('qt') ? 'video/quicktime'
+    : brand ? 'video/mp4'
+    : (container.includes('qt') ? 'video/quicktime' : 'video/mp4');
   const [fn, fd] = (v.r_frame_rate ?? '0/1').split('/').map(Number);
   return {
     kind: 'video', mimeType: mime, width, height, durationSeconds: Math.round(duration * 1000) / 1000, format: container,

@@ -1,9 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import sharp from 'sharp';
 import { q, logEvent } from '../db';
 import { getStorage, type StorageAdapter } from '../storage/index';
-import { IMAGE_LIMITS, MediaRejected } from './inspect';
-import { ingestImageBytes, type MediaObject } from './ingest';
+import { IMAGE_LIMITS, VIDEO_LIMITS, MediaRejected } from './inspect';
+import { ingestImageBytes, ingestVideoFile, type MediaObject } from './ingest';
+import { extractFrame, transcodeMp4, FFMPEG_IMPL, type VideoMp4Spec, type VideoPosterSpec } from './video';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Rendition identity + image processing (Task I/K). A rendition is a DERIVED
@@ -70,6 +76,18 @@ export type RenditionRow = {
 };
 export type RenditionResult = { rendition: RenditionRow; object: MediaObject | null; deduped: boolean };
 
+/** Reserve (or look up) the idempotent rendition identity row. */
+async function reserveRendition(workspaceId: string, sourceId: string, sd: string, preset: string, spec: object, impl: string): Promise<RenditionRow> {
+  const ins = await q<RenditionRow>(
+    `INSERT INTO media_renditions(id,workspace_id,source_object_id,preset,spec_digest,spec,impl_version)
+     VALUES($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT (workspace_id, source_object_id, spec_digest) DO NOTHING
+     RETURNING *`,
+    [randomUUID(), workspaceId, sourceId, preset, sd, JSON.stringify(spec), impl]);
+  return ins.rows[0]
+    ?? (await q<RenditionRow>(`SELECT * FROM media_renditions WHERE workspace_id=$1 AND source_object_id=$2 AND spec_digest=$3`, [workspaceId, sourceId, sd])).rows[0];
+}
+
 /** Idempotently create (or return the existing) image rendition of a committed
  *  source object. Safe to call concurrently: the UNIQUE(workspace, source,
  *  spec_digest) row coalesces requests and identical output bytes dedup to one
@@ -81,16 +99,7 @@ export async function createImageRendition(input: {
   if (source.media_kind !== 'image') throw new MediaRejected(`cannot image-process a ${source.media_kind} object`);
   const spec = imageSpec(preset);
   const sd = specDigest(spec);
-
-  // Reserve/lookup the idempotent rendition identity.
-  const ins = await q<RenditionRow>(
-    `INSERT INTO media_renditions(id,workspace_id,source_object_id,preset,spec_digest,spec,impl_version)
-     VALUES($1,$2,$3,$4,$5,$6,$7)
-     ON CONFLICT (workspace_id, source_object_id, spec_digest) DO NOTHING
-     RETURNING *`,
-    [randomUUID(), workspaceId, source.id, preset, sd, JSON.stringify(spec), IMAGE_IMPL]);
-  let rendition = ins.rows[0]
-    ?? (await q<RenditionRow>(`SELECT * FROM media_renditions WHERE workspace_id=$1 AND source_object_id=$2 AND spec_digest=$3`, [workspaceId, source.id, sd])).rows[0];
+  let rendition = await reserveRendition(workspaceId, source.id, sd, preset, spec, IMAGE_IMPL);
 
   // Already produced → return it unchanged (idempotent, no re-render).
   if (rendition.result_object_id) {
@@ -114,4 +123,68 @@ export async function createImageRendition(input: {
   rendition = upd.rows[0];
   await logEvent(workspaceId, 'media.rendition.created', `${preset} ${rendered.width}x${rendered.height} ${rendered.format}`, rendition.id).catch(() => {});
   return { rendition, object: out.object, deduped: out.deduped };
+}
+
+// ── Video renditions (Task J) ─────────────────────────────────────────────────
+
+export type VideoPreset = 'poster' | 'mp4_720';
+
+export function videoSpec(preset: VideoPreset): VideoPosterSpec | VideoMp4Spec {
+  if (preset === 'poster') return { v: 1, op: 'video', preset: 'poster', atSeconds: 0 };
+  if (preset === 'mp4_720') return { v: 1, op: 'video', preset: 'mp4_720', maxWidth: 1280, maxHeight: 720, vcodec: 'h264', acodec: 'aac', crf: 23, maxDurationSeconds: VIDEO_LIMITS.maxDurationSeconds, container: 'mp4' };
+  throw new MediaRejected(`unknown video preset: ${preset}`);
+}
+
+/** Stream a committed object's bytes to a fresh temp file (never the whole object
+ *  in memory). Returns the path + a cleanup the caller must run. */
+async function materialize(storage: StorageAdapter, key: string, ext: string): Promise<{ path: string; cleanup: () => Promise<void> }> {
+  const dir = await mkdtemp(join(tmpdir(), 's2s2s-src-'));
+  const path = join(dir, `src.${ext}`);
+  await pipeline(await storage.createReadStream(key), createWriteStream(path));
+  return { path, cleanup: () => rm(dir, { recursive: true, force: true }) };
+}
+
+/** Idempotently create a video rendition: `poster` (a still IMAGE finished by the
+ *  image pipeline) or `mp4_720` (a bounded H.264/AAC VIDEO). Same identity + dedup
+ *  guarantees as images; source integrity is verified before any bytes are read. */
+export async function createVideoRendition(input: {
+  workspaceId: string; source: MediaObject; preset: VideoPreset; userId?: string;
+}, storage: StorageAdapter = getStorage()): Promise<RenditionResult> {
+  const { workspaceId, source, preset } = input;
+  if (source.media_kind !== 'video') throw new MediaRejected(`cannot video-process a ${source.media_kind} object`);
+  const spec = videoSpec(preset);
+  const sd = specDigest(spec);
+  let rendition = await reserveRendition(workspaceId, source.id, sd, preset, spec, FFMPEG_IMPL);
+
+  if (rendition.result_object_id) {
+    const object = (await q<MediaObject>(`SELECT * FROM media_objects WHERE id=$1`, [rendition.result_object_id])).rows[0] ?? null;
+    return { rendition, object, deduped: true };
+  }
+  if (!(await storage.verifyObjectIntegrity(source.storage_key, source.content_digest)))
+    throw new MediaRejected('source object failed integrity verification; refusing to process');
+
+  const src = await materialize(storage, source.storage_key, 'mp4');
+  try {
+    let out: { object: MediaObject; deduped: boolean };
+    let w: number | null, h: number | null, fmt: string, codec: object;
+    if (preset === 'poster') {
+      const frame = await extractFrame(src.path, (spec as VideoPosterSpec).atSeconds);
+      const rendered = await renderImage(frame, imageSpec('preview'));   // image pipeline owns the still
+      out = await ingestImageBytes({ workspaceId, userId: input.userId, bytes: rendered.bytes, declaredMime: `image/${rendered.format}`, declaredFilename: 'poster.webp' }, storage);
+      w = rendered.width; h = rendered.height; fmt = rendered.format; codec = {};
+    } else {
+      const t = await transcodeMp4(src.path, spec as VideoMp4Spec);
+      try {
+        out = await ingestVideoFile({ workspaceId, userId: input.userId, path: t.path, declaredMime: 'video/mp4', declaredFilename: 'rendition.mp4' }, storage);
+      } finally { await t.cleanup(); }
+      w = out.object.width; h = out.object.height; fmt = 'mp4';
+      codec = (out.object as unknown as { inspection?: { codec?: object } }).inspection?.codec ?? {};
+    }
+    const upd = await q<RenditionRow>(
+      `UPDATE media_renditions SET result_object_id=$2,width=$3,height=$4,format=$5,codec=$6 WHERE id=$1 RETURNING *`,
+      [rendition.id, out.object.id, w, h, fmt, JSON.stringify(codec)]);
+    rendition = upd.rows[0];
+    await logEvent(workspaceId, 'media.rendition.created', `${preset} ${w}x${h} ${fmt}`, rendition.id).catch(() => {});
+    return { rendition, object: out.object, deduped: out.deduped };
+  } finally { await src.cleanup(); }
 }

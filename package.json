@@ -1,0 +1,41 @@
+{
+  "name": "s2s2s",
+  "version": "0.1.0",
+  "private": true,
+  "description": "S1 Source \u2192 S2 Synthesis \u2192 S3 Social. Social Media Automation Engine.",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "tsx --test tests/*.test.ts",
+    "db:migrate": "node --env-file-if-exists=.env.local --import tsx scripts/migrate.ts",
+    "db:setup": "node --env-file-if-exists=.env.local --import tsx scripts/migrate.ts && node --env-file-if-exists=.env.local --import tsx scripts/setup-db.ts",
+    "db:reset": "node --env-file-if-exists=.env.local --import tsx scripts/migrate.ts --reset",
+    "worker": "node --env-file-if-exists=.env.local --import tsx worker/index.ts",
+    "worker:dev": "node --env-file-if-exists=.env.local --watch --import tsx worker/index.ts",
+    "importer": "node --env-file-if-exists=.env.local --import tsx scripts/import-once.ts"
+  },
+  "dependencies": {
+    "next": "^16.0.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "lucide-react": "^0.468.0",
+    "pg": "^8.13.1",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/pg": "^8.11.11",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "eslint": "^9.17.0",
+    "eslint-config-next": "^16.0.0",
+    "typescript": "^5.9.0",
+    "tsx": "^4.20.0"
+  }
+}

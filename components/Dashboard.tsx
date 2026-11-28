@@ -1,0 +1,169 @@
+'use client';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Activity, ArrowDownToLine, ArrowRight, CalendarDays, Check, CheckCircle2, ChevronDown,
+  CircleAlert, Clock3, Code2, ExternalLink, FileText, FolderInput, GitBranch, Image as ImageIcon,
+  LayoutDashboard, Library, LogOut, Menu, Plus, RadioTower, RefreshCw, Send, Settings2,
+  ShieldCheck, SlidersHorizontal, Sparkles, X, Zap } from 'lucide-react';
+import { CHANNELS,composeCaption } from '@/lib/shared/providers';
+
+type Workspace={id:string;name:string;slug:string};
+type Content={id:string;workspace_id:string;title:string;caption:string;hashtags:string[];status:string;source_path:string|null;created_at:string};
+type Account={id:string;workspace_id:string;provider:string;provider_account_id:string;display_name:string;status:string;expires_at:string|null};
+type Publication={id:string;workspace_id:string;content_id:string;account_id:string;status:string;scheduled_at:string;completed_at:string|null;remote_id:string|null;error_message:string|null;provider:string;account_name:string;title:string};
+type Event={id:string;workspace_id:string;kind:string;detail:string;created_at:string};
+type Asset={id:string;content_id:string;workspace_id:string;name:string;mime_type:string;bytes:number};
+type State={user:{email:string};workspaces:Workspace[];contents:Content[];accounts:Account[];publications:Publication[];events:Event[];assets:Asset[]};
+type View='overview'|'sources'|'studio'|'flow'|'calendar'|'channels'|'review'|'pulse'|'library'|'developer'|'settings';
+const NAV:[View,string,React.ComponentType<{size?:number;strokeWidth?:number}>][]=[
+  ['overview','Overview',LayoutDashboard],['sources','Sources',RadioTower],['studio','Studio',FileText],
+  ['flow','Flow',GitBranch],['calendar','Calendar',CalendarDays],['channels','Channels',Send],
+  ['review','Review',ShieldCheck],['pulse','Pulse',Activity],['library','Library',Library],
+  ['developer','Developer',Code2],['settings','Settings',Settings2]
+];
+const df=(value:string|null|undefined)=>value?new Intl.DateTimeFormat('en-GB',{
+  day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(value)):'—';
+function Label({children}:{children:React.ReactNode}){return <div className="overline">{children}</div>}
+function StatePill({value}:{value:string}){return <span className={'pill state-'+value}>{value.replaceAll('_',' ')}</span>}
+function SignalArtwork({small=false}:{small?:boolean}){
+  const curves=Array.from({length:9},(_,i)=>{
+    const y=110+(i-4)*16;
+    return `M 0 ${y} C 110 ${y}, 105 ${y-70+(i-4)*7}, 205 110 S 325 ${y+30-(i-4)*17}, 390 110 S 505 ${y-48+(i-4)*16}, 590 110 S 675 ${y+(i-4)*17}, 830 ${y+(i-4)*23}`;
+  });
+  return <svg className={'signal-art '+(small?'small':'')} viewBox="0 0 830 230" fill="none" aria-hidden="true" preserveAspectRatio="xMidYMid meet">
+    <defs><linearGradient id="signalLine" x1="0" x2="1"><stop stopColor="#677e35"/><stop offset=".49" stopColor="#d5fa79"/><stop offset="1" stopColor="#718838"/></linearGradient></defs>
+    <g stroke="#30362e" strokeWidth=".7" opacity=".75">{Array.from({length:21},(_,i)=><path key={'v'+i} d={`M${i*42} 0V230`}/>)}
+      {Array.from({length:7},(_,i)=><path key={'h'+i} d={`M0 ${i*38}H830`}/>)}</g>
+    {curves.map((d,i)=><path key={i} d={d} stroke="url(#signalLine)" strokeWidth={i===4?2.1:1.3} opacity={.45+Math.abs(i-4)*.04}/>)}
+    {[{x:205,text:'S1'},{x:390,text:'S2'},{x:590,text:'S3'}].map(n=><g key={n.text}>
+      <circle cx={n.x} cy="110" r="45" fill="#101210" stroke="#d5fa79" strokeWidth="2.5"/>
+      <text x={n.x} y="122" textAnchor="middle" fill="#d5fa79" fontFamily="Arial,sans-serif" fontWeight="700" fontSize="34">{n.text}</text>
+    </g>)}
+  </svg>;
+}
+function Chart({events}:{events:Event[]}){
+  const today=new Date();
+  const series=['signal.ingested','review.approved','publication.published'];
+  const points=series.map(k=>Array.from({length:7},(_,i)=>{
+    const d=new Date(today);d.setDate(d.getDate()-6+i);const key=d.toISOString().slice(0,10);
+    return events.filter(e=>e.kind===k && new Date(e.created_at).toISOString().slice(0,10)===key).length;
+  }));
+  const max=Math.max(1,...points.flat());
+  const colors=['#d5fa79','#8fa967','#91acbc'];
+  const toPath=(vals:number[])=>vals.map((v,i)=>`${i?'L':'M'} ${35+i*105} ${187-v/max*143}`).join(' ');
+  return <div className="chart-wrap"><svg viewBox="0 0 700 215" role="img" aria-label="Source, approved, and published events in the last seven days">
+    {[45,95,145,190].map(y=><line key={y} x1="35" x2="675" y1={y} y2={y} stroke="#343c34" strokeWidth="1"/>)}
+    {points.map((p,i)=><path key={i} d={toPath(p)} stroke={colors[i]} strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round"/>)}
+    {Array.from({length:7},(_,i)=><text key={i} x={35+i*105} y="210" fontSize="12" fill="#9da69b" textAnchor="middle">{new Intl.DateTimeFormat('en',{weekday:'short'}).format(new Date(today.getTime()-(6-i)*86400000))}</text>)}
+  </svg><div className="chart-legend">{['Source','Synthesis','Social'].map((name,i)=><span key={name}><b style={{background:colors[i]}}/>{name}</span>)}</div></div>;
+}
+export default function Dashboard(){
+  const [data,setData]=useState<State|null>(null),[workspaceId,setWorkspaceId]=useState(''),[view,setView]=useState<View>('overview');
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[sidebarOpen,setSidebarOpen]=useState(false);
+  const [newPost,setNewPost]=useState(false),[title,setTitle]=useState(''),[caption,setCaption]=useState(''),[hashtags,setHashtags]=useState('');
+  const [scheduleId,setScheduleId]=useState<string|null>(null),[selectedAccounts,setSelectedAccounts]=useState<string[]>([]);
+  const [scheduleTime,setScheduleTime]=useState('');
+  const refresh=useCallback(async()=>{
+    const res=await fetch('/api/state',{cache:'no-store'});
+    if(res.status===401){window.location.href='/login';return;}
+    if(!res.ok) throw new Error('Unable to load workspace data');
+    const state=await res.json() as State;setData(state);
+    setWorkspaceId(old=>old||state.workspaces[0]?.id||'');
+  },[]);
+  useEffect(()=>{const initial=new URLSearchParams(window.location.search).get('view');
+    // One-time mount sync from the URL (client-only, so it must live in an effect, not render).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if(initial && NAV.some(x=>x[0]===initial))setView(initial as View);
+    const err=new URLSearchParams(window.location.search).get('error');if(err)setError(err.replaceAll('_',' '));
+    if(new URLSearchParams(window.location.search).get('connected'))setNotice('Connected accounts synchronized.');
+    refresh().catch(e=>setError(String(e)));},[refresh]);
+  const ws=data?.workspaces.find(w=>w.id===workspaceId),contents=useMemo(()=>data?.contents.filter(c=>c.workspace_id===workspaceId)||[],[data,workspaceId]);
+  const accounts=useMemo(()=>data?.accounts.filter(a=>a.workspace_id===workspaceId)||[],[data,workspaceId]);
+  const publications=useMemo(()=>data?.publications.filter(p=>p.workspace_id===workspaceId)||[],[data,workspaceId]);
+  const events=useMemo(()=>data?.events.filter(e=>e.workspace_id===workspaceId)||[],[data,workspaceId]);
+  const assets=useMemo(()=>data?.assets.filter(a=>a.workspace_id===workspaceId)||[],[data,workspaceId]);
+  const selectedContent=contents.find(c=>c.id===scheduleId);
+  async function mutate(path:string,body?:unknown,method='POST'){
+    setBusy(true);setError('');setNotice('');
+    try {
+      const response=await fetch(path,{method,headers:{'Content-Type':'application/json'},
+        ...(body!==undefined?{body:JSON.stringify(body)}:{})});
+      const result=await response.json();
+      if(!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+      await refresh();return result;
+    }catch(e){setError(e instanceof Error?e.message:'Operation failed');return null;}
+    finally{setBusy(false);}
+  }
+  function changeView(next:View){setView(next);setSidebarOpen(false);setError('');}
+  async function createPost(e:React.FormEvent){e.preventDefault();if(!ws)return;
+    const result=await mutate('/api/content',{workspaceId,title,caption,hashtags});
+    if(result){setNewPost(false);setTitle('');setCaption('');setHashtags('');setNotice('Draft created. Review before scheduling.');setView('studio');}}
+  async function importNow(){const result=await mutate('/api/import');if(result){
+    const results=result.results as {outcome:string}[];
+    setNotice(`Folder scan complete · ${results.filter(x=>x.outcome==='imported_draft'||x.outcome==='auto_scheduled').length} new drafts/jobs · ${results.filter(x=>x.outcome==='error').length} errors`);
+  }}
+  async function approve(contentId:string){if(!ws)return;
+    if(await mutate('/api/content/approve',{workspaceId:ws.id,contentId}))setNotice('Content approved. Select channels and a publication time.');}
+  async function schedule(e:React.FormEvent){e.preventDefault();if(!ws||!scheduleId||!scheduleTime)return;
+    const when=new Date(scheduleTime);if(Number.isNaN(when.getTime())){setError('Choose a valid date and time');return;}
+    const result=await mutate('/api/publications',{workspaceId:ws.id,contentId:scheduleId,
+      accountIds:selectedAccounts,scheduledAt:when.toISOString(),idempotencyKey:crypto.randomUUID()});
+    if(result){setScheduleId(null);setSelectedAccounts([]);setNotice(`Scheduled for ${df(when.toISOString())}.`);setView('calendar');}}
+  async function disconnect(id:string){if(!ws)return;
+    if(!confirm('Disconnect this account and cancel its pending scheduled jobs?'))return;
+    if(await mutate('/api/accounts',{workspaceId:ws.id,accountId:id},'DELETE'))setNotice('Channel disconnected. Stored token destroyed.');}
+  if(!data)return <div className="loading-screen"><div className="brand-lg">s2s2s.</div><p>Loading signal intelligence…</p>{error&&<p role="alert">{error}</p>}</div>;
+  const metrics=[{signal:'S₁',name:'Ingested',value:contents.length,detail:'Content records'},
+    {signal:'S₂',name:'Transformed',value:contents.filter(c=>c.status!=='draft').length,detail:'Reviewed / scheduled'},
+    {signal:'S₃',name:'Published',value:publications.filter(p=>p.status==='published').length,detail:'Confirmed receipts'}];
+  return <div className="app-layout">
+    <aside className={'sidebar '+(sidebarOpen?'open':'')}>
+      <div className="sidebar-head"><div className="wordmark">s2s2s<span>.</span></div><div className="sidebar-sub">SIGNAL SYSTEM / 001</div></div>
+      <div className="workspace-caption">WORKSPACE</div>
+      <div className="workspace-select"><span className="workspace-mark">S</span><select aria-label="Current workspace" value={workspaceId} onChange={e=>setWorkspaceId(e.target.value)}>{data.workspaces.map(w=><option value={w.id} key={w.id}>{w.name}</option>)}</select><ChevronDown size={15}/></div>
+      <nav aria-label="Main navigation" className="main-nav">{NAV.map(([key,label,Icon])=><button key={key} className={view===key?'active':''} onClick={()=>changeView(key)}><Icon size={18} strokeWidth={1.7}/><span>{label}</span>{key==='review'&&contents.some(c=>c.status==='draft')?<em>{contents.filter(c=>c.status==='draft').length}</em>:null}</button>)}</nav>
+      <div className="sidebar-bottom"><div className="sidebar-status"><span className="status-dot"/>LOCAL WORKSPACE</div><div className="sidebar-credit">A MITTERBERGER:LAB PRODUCT</div></div>
+    </aside>
+    {sidebarOpen&&<button className="scrim" aria-label="Close menu" onClick={()=>setSidebarOpen(false)}/>}
+    <div className="main-frame"><header className="topbar"><div className="top-left"><button className="menu-btn" aria-label="Open menu" onClick={()=>setSidebarOpen(true)}><Menu size={21}/></button><span className="top-logo">s2s2s.</span><span className="slash">/</span><span className="top-workspace">{ws?.name||'Workspace'}</span><span className="slash">/</span><span className="top-view">{view}</span></div>
+      <div className="top-actions"><span className="top-health"><span className="status-dot"/> SYSTEM ONLINE</span><button className="icon-button" title="Refresh" aria-label="Refresh" onClick={()=>refresh().catch(e=>setError(String(e)))}><RefreshCw size={17}/></button><button className="primary small" onClick={()=>setNewPost(true)}><Plus size={16}/> New signal</button></div></header>
+      <main className="content-area"><div className="page-head"><div><Label>SYSTEM / {view.toUpperCase()}</Label><h1>{({overview:'Signal intelligence',sources:'Sources',studio:'Content studio',flow:'Signal flow',calendar:'Publication calendar',channels:'Connected channels',review:'Editorial review',pulse:'Performance pulse',library:'Asset library',developer:'Developer interface',settings:'System settings'} as Record<View,string>)[view]}</h1></div><span className="system-id">SYSTEM ID / S.001</span></div>
+      {error&&<div className="alert error" role="alert"><CircleAlert size={18}/>{error}<button onClick={()=>setError('')} aria-label="Dismiss"><X size={16}/></button></div>}
+      {notice&&<div className="alert success" role="status"><CheckCircle2 size={18}/>{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss"><X size={16}/></button></div>}
+      {view==='overview'&&<>
+        <div className="metric-grid">{metrics.map(m=><div className="metric-card" key={m.signal}><div className="signal-prefix">{m.signal}</div><div className="metric-value">{m.value.toLocaleString()}</div><div className="metric-name">{m.name}</div><div className="metric-detail">{m.detail}</div></div>)}</div>
+        <div className="overview-grid"><section className="panel"><div className="panel-head"><h2>Signal activity</h2><span>LAST 7 DAYS</span></div><Chart events={events}/></section>
+          <section className="panel flow-panel"><div className="panel-head"><h2>S1 → S2 → S3</h2><span>THE SIGNAL MODEL</span></div><SignalArtwork small/><div className="flow-labels"><span>SOURCE</span><span>SYNTHESIS</span><span>SOCIAL</span></div><p>Capture intelligence. Engineer content. Orchestrate distribution.</p></section></div>
+        <div className="overview-grid bottom-grid"><section className="panel"><div className="panel-head"><h2>Active signal pipelines</h2><button className="text-button" onClick={()=>changeView('calendar')}>View calendar <ArrowRight size={14}/></button></div>{publications.length?publications.slice(0,6).map(p=><div className="list-row" key={p.id}><div><strong>{p.title}</strong><small>{p.provider} · {df(p.scheduled_at)}</small></div><StatePill value={p.status}/></div>):<Empty title="No active pipelines" body="Connect a channel, approve a draft, then schedule its publication." onAction={()=>changeView('channels')} action="Connect channels"/>}</section>
+          <section className="panel"><div className="panel-head"><h2>Recent signals</h2><span>ACTIVITY LOG</span></div>{events.length?events.slice(0,6).map(e=><div className="list-row" key={e.id}><div><strong>{e.kind}</strong><small>{e.detail}</small></div><time>{df(e.created_at)}</time></div>):<Empty title="The system is ready" body="Import your first content folder to populate the signal stream." onAction={()=>changeView('sources')} action="Explore sources"/>}</section></div>
+      </>}
+      {view==='sources'&&<div className="two-col"><section className="panel"><div className="panel-head"><h2>Folder ingestion</h2><span>S₁ / SOURCE</span></div><p className="lead">Turn local folders of captions, hashtags, and creative assets into traceable drafts.</p><div className="path-box"><FolderInput size={18}/><code>content/inbox/{ws?.slug}/</code></div>
+        <pre className="code-sample">{`my-campaign/\n├── post.json\n├── caption.md\n├── hashtags.txt\n└── assets/\n    └── cover.jpg`}</pre><p className="muted">The worker can scan every 30 seconds. Unchanged folders are skipped via a content fingerprint.</p><button className="primary" disabled={busy} onClick={importNow}><ArrowDownToLine size={17}/> {busy?'Scanning…':'Import folders now'}</button></section>
+        <section className="panel"><div className="panel-head"><h2>Ingestion principles</h2><span>POLICY / V1</span></div><div className="principle"><span>01</span><div><strong>Source integrity</strong><p>Captions and tags are preserved. Uploaded files are copied into local media storage.</p></div></div><div className="principle"><span>02</span><div><strong>Review by default</strong><p>Imported posts remain drafts until an owner approves them.</p></div></div><div className="principle"><span>03</span><div><strong>Authorized automation</strong><p>Automated scheduling needs an explicit global switch, post opt-in, and exact account IDs.</p></div></div><div className="divider-line"/><h3>Latest imported signals</h3>{contents.filter(c=>c.source_path).slice(0,5).map(c=><div className="list-row" key={c.id}><strong>{c.title}</strong><StatePill value={c.status}/></div>)}</section></div>}
+      {view==='studio'&&<section className="panel"><div className="panel-head"><h2>Content records</h2><span>{contents.length} RECORDS</span></div>{contents.length?contents.map(c=><div className="content-record" key={c.id}><div className="record-top"><div><span className="record-meta">{c.source_path?'FOLDER / '+c.source_path:'MANUAL / S₂'}</span><h3>{c.title}</h3></div><StatePill value={c.status}/></div><p>{c.caption}</p><div className="tag-row">{c.hashtags.map(t=><span key={t}>#{t}</span>)}</div><div className="record-bottom"><span>{df(c.created_at)}</span><div>{c.status==='draft'&&<button className="secondary small" disabled={busy} onClick={()=>approve(c.id)}><Check size={14}/> Approve</button>}{['approved','scheduled'].includes(c.status)&&<button className="primary small" onClick={()=>{setScheduleId(c.id);setSelectedAccounts([]);}}><CalendarDays size={14}/> Schedule</button>}</div></div></div>):<Empty title="Your studio is empty" body="Create a signal or import a folder of post assets and text." onAction={()=>setNewPost(true)} action="Create draft"/>}</section>}
+      {view==='flow'&&<div className="flow-view"><div className="panel flow-canvas"><div className="panel-head"><h2>Signal-to-signal lifecycle</h2><span>ORCHESTRATION / V1</span></div><SignalArtwork/><div className="flow-labels"><span>S₁ SOURCE</span><span>S₂ SYNTHESIS</span><span>S₃ SOCIAL</span></div></div><div className="three-col">{[['01','INGEST','Folders, drafts and assets'],['02','REVIEW','Human approval and platform validation'],['03','PUBLISH','Worker execution and provider receipts']].map(x=><div className="panel phase" key={x[0]}><span>{x[0]}</span><h3>{x[1]}</h3><p>{x[2]}</p></div>)}</div><div className="panel"><strong>Automation contract</strong><p className="muted">Visual workflow editing, RSS triggers, AI synthesis, rule builders, and performance-driven loops are roadmap modules, not shipped functionality.</p></div></div>}
+      {view==='calendar'&&<section className="panel"><div className="panel-head"><h2>Scheduled & delivered</h2><span>{publications.length} TARGET JOBS</span></div>{publications.length?publications.map(p=><div className="list-row large-row" key={p.id}><div><strong>{p.title}</strong><small>{p.provider} · {p.account_name}</small><small>{df(p.scheduled_at)} · {p.remote_id?'Receipt: '+p.remote_id:'No receipt yet'}</small>{p.error_message&&<p className="error-text">{p.error_message}</p>}</div><StatePill value={p.status}/></div>):<Empty title="Nothing scheduled yet" body="Approve a draft and choose a connected destination account." onAction={()=>changeView('studio')} action="Go to studio"/>}</section>}
+      {view==='channels'&&<><div className="channel-grid">{CHANNELS.map(provider=>{
+        const linked=accounts.filter(a=>a.provider===provider.id && a.status!=='disconnected');
+        return <section className="panel channel-card" key={provider.id}><div className="channel-top"><div className="channel-icon">{provider.name.slice(0,2).toUpperCase()}</div><span className={'pill '+(provider.mode==='supported'?'connected':'planned')}>{provider.mode==='supported'?'API ADAPTER':'PLANNED'}</span></div><h2>{provider.name}</h2><p>{provider.detail}</p>{linked.length?linked.map(a=><div className="connected-row" key={a.id}><div><strong>{a.display_name}</strong><small>{a.status}{a.expires_at?' · expires '+df(a.expires_at):''}</small></div><button className="text-button" disabled={busy} onClick={()=>disconnect(a.id)}>Disconnect</button></div>):<div className="muted micro">No accounts connected</div>}
+          {provider.mode==='supported'&&<a className="secondary link-control" href={`/api/oauth/start?provider=${provider.id==='linkedin'?'linkedin':'meta'}&workspaceId=${workspaceId}`}><Plus size={15}/> Connect with {provider.id==='linkedin'?'LinkedIn':'Meta'}</a>}
+        </section>;})}</div><div className="panel"><Label>IMPORTANT / PLATFORM REQUIREMENTS</Label><p className="muted">Connection and publishing permissions require approved developer apps. Facebook supports Pages, Instagram professional accounts, and LinkedIn member text posting in this starter. TikTok and Snapchat have no functional adapter yet. Reauthorization may be required when tokens expire.</p></div></>}
+      {view==='review'&&<section className="panel"><div className="panel-head"><h2>Awaiting editorial approval</h2><span>{contents.filter(c=>c.status==='draft').length} REQUESTS</span></div>{contents.filter(c=>c.status==='draft').length?contents.filter(c=>c.status==='draft').map(c=><div className="review-item" key={c.id}><div><span className="record-meta">S₂ / REVIEW</span><h3>{c.title}</h3><p>{composeCaption(c.caption,c.hashtags)}</p></div><button className="primary small" disabled={busy} onClick={()=>approve(c.id)}><Check size={16}/> Approve</button></div>):<Empty title="Review queue is clear" body="Newly ingested content will appear here before it can be scheduled." onAction={()=>changeView('studio')} action="Open studio"/>}</section>}
+      {view==='pulse'&&<div className="two-col"><section className="panel"><div className="panel-head"><h2>Delivery intelligence</h2><span>S₃ / FEEDBACK</span></div><div className="pulse-figure">{publications.filter(p=>p.status==='published').length}</div><p>Confirmed publication receipts</p><div className="divider-line"/><div className="mini-metrics"><span>Failed <b>{publications.filter(p=>p.status==='failed').length}</b></span><span>Needs reconciliation <b>{publications.filter(p=>p.status==='needs_reconcile').length}</b></span><span>Scheduled <b>{publications.filter(p=>p.status==='scheduled').length}</b></span></div></section>
+        <section className="panel"><div className="panel-head"><h2>Platform analytics</h2><span>ROADMAP</span></div><div className="empty-graph"><Activity size={35}/><h3>Not yet connected</h3><p>Reach, impressions, engagement and attribution require per-provider scopes, metrics mapping, and a separate ingestion pipeline. No fabricated numbers.</p></div></section></div>}
+      {view==='library'&&<section className="panel"><div className="panel-head"><h2>Local media assets</h2><span>{assets.length} FILES</span></div>{assets.length?<div className="asset-grid">{assets.map(a=><div className="asset-tile" key={a.id}><div className="asset-preview"><ImageIcon size={30}/></div><strong>{a.name}</strong><small>{a.mime_type} · {(Number(a.bytes)/1024).toFixed(0)} KB</small></div>)}</div>:<Empty title="No media imported" body="Add JPEG, PNG or WebP files to an inbox folder and import it." onAction={()=>changeView('sources')} action="Open sources"/>}</section>}
+      {view==='developer'&&<div className="two-col"><section className="panel"><div className="panel-head"><h2>Internal HTTP endpoints</h2><span>APP / V0.1</span></div><pre className="code-sample api-code">{`GET    /api/state\nPOST   /api/import\nPOST   /api/content\nPOST   /api/content/approve\nPOST   /api/publications\nDELETE /api/accounts\nGET    /api/oauth/start\nGET    /api/oauth/callback`}</pre><p className="muted">Authenticated, workspace-scoped application routes. Public /v1 API, SDK and webhooks are future deliverables.</p></section><section className="panel"><div className="panel-head"><h2>Developer principles</h2><span>CONTRACT</span></div>{[['Scoped access','Workspace authorization on every mutation'],['Secure credentials','AES-256-GCM encrypted platform tokens'],['Idempotence','Content hashes and publication keys'],['Delivery truth','Remote provider receipt before published status']].map(x=><div key={x[0]} className="principle"><CheckCircle2 size={16}/><div><strong>{x[0]}</strong><p>{x[1]}</p></div></div>)}</section></div>}
+      {view==='settings'&&<div className="two-col"><section className="panel"><div className="panel-head"><h2>Workspace settings</h2><span>ACCESS</span></div><div className="settings-row"><span>Signed-in identity</span><strong>{data.user.email}</strong></div><div className="settings-row"><span>Workspace</span><strong>{ws?.name}</strong></div><div className="settings-row"><span>Editorial timezone</span><strong>{Intl.DateTimeFormat().resolvedOptions().timeZone}</strong></div><div className="settings-row"><span>Import path</span><code>content/inbox/{ws?.slug}</code></div><button className="secondary" onClick={async()=>{if(await mutate('/api/auth/logout'))window.location.href='/login';}}><LogOut size={16}/> Sign out</button></section><section className="panel"><div className="panel-head"><h2>Operational safeguards</h2><span>SECURITY</span></div><div className="principle"><ShieldCheck size={16}/><div><strong>Approval is a publish gate</strong><p>Only approved or explicitly pre-authorized content can reach the worker.</p></div></div><div className="principle"><ShieldCheck size={16}/><div><strong>No blind retries</strong><p>Ambiguous platform outcomes are marked for reconciliation.</p></div></div><div className="principle"><ShieldCheck size={16}/><div><strong>Deployment readiness</strong><p>See docs/engineering/PRODUCTION-READINESS.md before hosting.</p></div></div></section></div>}
+      <footer className="app-footer"><span><span className="status-dot"/> LOCAL FIRST · CONTROLLED PUBLISHING</span><span>s2s2s / API v0.1</span></footer></main></div>
+    {newPost&&<div className="modal-layer"><div className="modal-backdrop" onClick={()=>setNewPost(false)}/><form className="modal" onSubmit={createPost}><div className="modal-head"><div><Label>S₂ / STUDIO</Label><h2>New signal</h2></div><button type="button" className="icon-button" onClick={()=>setNewPost(false)} aria-label="Close"><X size={20}/></button></div>
+      <label>Title<input required maxLength={180} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Campaign / announcement"/></label>
+      <label>Caption<textarea required rows={6} maxLength={10000} value={caption} onChange={e=>setCaption(e.target.value)} placeholder="What should your audience know?"/></label>
+      <label>Hashtags <span className="muted">(space or comma separated)</span><input value={hashtags} onChange={e=>setHashtags(e.target.value)} placeholder="#automation #designops #innovation"/></label><div className="modal-actions"><button type="button" className="secondary" onClick={()=>setNewPost(false)}>Cancel</button><button type="submit" disabled={busy} className="primary"><Plus size={16}/> Save draft</button></div></form></div>}
+    {scheduleId&&selectedContent&&<div className="modal-layer"><div className="modal-backdrop" onClick={()=>setScheduleId(null)}/><form className="modal" onSubmit={schedule}><div className="modal-head"><div><Label>S₃ / PUBLISH</Label><h2>Schedule publication</h2></div><button type="button" className="icon-button" onClick={()=>setScheduleId(null)} aria-label="Close"><X size={20}/></button></div><p className="muted">{selectedContent.title}</p>
+      <label>Publish at ({Intl.DateTimeFormat().resolvedOptions().timeZone})<input required type="datetime-local" value={scheduleTime} onChange={e=>setScheduleTime(e.target.value)}/></label>
+      <fieldset className="account-select"><legend>Destination accounts</legend>{accounts.filter(a=>a.status==='connected').length?accounts.filter(a=>a.status==='connected').map(a=><label key={a.id}><input type="checkbox" checked={selectedAccounts.includes(a.id)} onChange={e=>setSelectedAccounts(x=>e.target.checked?[...x,a.id]:x.filter(t=>t!==a.id))}/><span>{a.display_name}<small>{a.provider}</small></span></label>):<p className="muted">No connected accounts. Connect one under Channels.</p>}</fieldset>
+      <p className="helper-note">Every selected account creates an independent tracked publication. Publishing is irreversible on the destination platform.</p><div className="modal-actions"><button className="secondary" type="button" onClick={()=>setScheduleId(null)}>Cancel</button><button className="primary" type="submit" disabled={busy||!selectedAccounts.length||!scheduleTime}><CalendarDays size={16}/> Schedule</button></div></form></div>}
+  </div>;
+}
+function Empty({title,body,onAction,action}:{title:string;body:string;onAction:()=>void;action:string}){
+  return <div className="empty"><Zap size={25}/><h3>{title}</h3><p>{body}</p><button className="secondary small" onClick={onAction}>{action}<ArrowRight size={14}/></button></div>;
+}

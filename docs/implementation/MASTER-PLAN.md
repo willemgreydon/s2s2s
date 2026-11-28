@@ -1,0 +1,106 @@
+# s2s2s — Master Plan (15 phases)
+
+Authoritative roadmap. Do not merge/renumber phases casually. A phase is complete only when its acceptance criteria are **verified** (not merely built). Record external approvals/monitoring separately; never fabricate them.
+
+Status legend: `done` · `in-progress` · `planned`.
+
+| # | Phase | Status |
+|---|-------|--------|
+| 01 | Engineering Baseline | **done** |
+| 02 | Identity & Workspace Isolation | planned |
+| 03 | Content Domain Architecture | planned |
+| 04 | Reliable Publishing Engine | planned |
+| 05 | Provider Authorization | planned |
+| 06 | Media Infrastructure | planned |
+| 07 | Facebook Pages | planned |
+| 08 | Instagram Professional | planned |
+| 09 | LinkedIn | planned |
+| 10 | Folder-to-Social Automation | planned |
+| 11 | Editorial Studio | planned |
+| 12 | Operations Experience | planned |
+| 13 | Intelligence & Analytics | planned |
+| 14 | Production Hardening | planned |
+| 15 | Deployment & Rollout | planned |
+
+---
+
+## 01 — Engineering Baseline — done
+- **Objective:** reproducible, verifiable, safe foundation (deps, migrations, env validation, CI, publishing kill-switch).
+- **Dependencies:** none.
+- **Deliverables:** git repo + lockfile; typed env layer; fail-closed publishing gate + test; versioned migrations + seed; ESLint; GitHub Actions CI; engineering docs.
+- **Acceptance:** typecheck/lint/test/build pass; migrations + seed verified on real Postgres; worker starts in safe mode; publishing disabled by default and proven. **All met** — see `PHASE-01-REPORT.md`.
+
+## 02 — Identity & Workspace Isolation
+- **Objective:** secure auth, roles, sessions, strict per-workspace authorization.
+- **Dependencies:** 01.
+- **Deliverables:** hardened session lifecycle (reset/recovery, invitations), role-based workspace authz, login throttling, CSRF/security headers, auth audit events.
+- **Acceptance:** negative multi-tenant isolation tests pass; authz enforced on every workspace-scoped route; throttling + headers verified.
+
+## 03 — Content Domain Architecture
+- **Objective:** immutable content revisions, channel variants, campaigns, approval binding.
+- **Dependencies:** 02.
+- **Deliverables:** migrations for revisions, variants, campaigns, approval records, outbox events; schema-evolution conventions applied.
+- **Acceptance:** revisions immutable; approvals bind to a specific revision; migrations reversible-by-new-migration.
+
+## 04 — Reliable Publishing Engine
+- **Objective:** durable queue, execution leases, idempotency, receipts, reconciliation.
+- **Dependencies:** 03.
+- **Deliverables:** worker heartbeat/lease + crash detection; receipts table; reconciliation of ambiguous outcomes; dead-letter + operator actions; retry policy only for provably-safe errors.
+- **Acceptance:** no blind replay of ambiguous posts; lease prevents double-execution (concurrency test); receipts recorded for every terminal state.
+
+## 05 — Provider Authorization
+- **Objective:** OAuth hardening, credential storage, account discovery, capability modeling.
+- **Dependencies:** 02.
+- **Deliverables:** RFC 9700-aligned OAuth; encrypted credential store with key versioning + rotation; revocation/deauth callbacks; capability matrix per provider.
+- **Acceptance:** tokens server-only/encrypted/never logged; scopes validated at connect and before scheduling.
+
+## 06 — Media Infrastructure
+- **Objective:** durable object storage, validation, transforms, signed delivery.
+- **Dependencies:** 03.
+- **Deliverables:** object storage/CDN; MIME magic-number + dimension validation; HTTPS URL signing; (virus scanning where appropriate).
+- **Acceptance:** assets reachable by providers via signed HTTPS; local-disk path retired for production.
+
+## 07 — Facebook Pages
+- **Objective:** complete, verified official Page publishing.
+- **Dependencies:** 04, 05, 06.
+- **Acceptance:** text + single-image publish verified against a **test** Page with asserted API receipt. (No real publishing until approved.)
+
+## 08 — Instagram Professional
+- **Objective:** image, carousel and supported video workflows.
+- **Dependencies:** 07.
+- **Acceptance:** container create → status poll → publish verified on a test account with receipts.
+
+## 09 — LinkedIn
+- **Objective:** member + organization publishing with approved capabilities.
+- **Dependencies:** 05, 06.
+- **Acceptance:** text and media posts verified on a test org/member with X-RestLi-Id receipt.
+
+## 10 — Folder-to-Social Automation
+- **Objective:** manifest v2, secure local sync agent, import lifecycle.
+- **Dependencies:** 03, 04.
+- **Acceptance:** local folder → ingest → draft/approve → schedule works offline-of-creator; auto-publish gated (global enable + per-post opt-in + explicit account IDs).
+
+## 11 — Editorial Studio
+- **Objective:** content management, channel previews, library, approvals UX.
+- **Dependencies:** 03, 06.
+- **Acceptance:** channel-specific previews + constraints; approval workflow with dedicated roles.
+
+## 12 — Operations Experience
+- **Objective:** calendar, job visibility, recovery controls, health, notifications.
+- **Dependencies:** 04.
+- **Acceptance:** cancel/edit/reschedule a publication; dead-letter dashboard; external post-status inspection.
+
+## 13 — Intelligence & Analytics
+- **Objective:** authorized provider insights, brand-aware AI assistance.
+- **Dependencies:** 05, 07–09.
+- **Acceptance:** analytics only from connected/authorized APIs; human oversight on AI-generated posts.
+
+## 14 — Production Hardening
+- **Objective:** security validation, full automated test suite, failure simulations, restore drills.
+- **Dependencies:** all prior.
+- **Acceptance:** OWASP ASVS review; backup+restore drill; worker supervision; trace IDs + alerting.
+
+## 15 — Deployment & Rollout
+- **Objective:** production infra, private release, onboarding, launch gates.
+- **Dependencies:** 14; `docs/engineering/PRODUCTION-READINESS.md` gates.
+- **Acceptance:** two always-on services (web + worker); managed Postgres; object storage; secrets in host manager; test accounts first, then one authorized brand at a time.

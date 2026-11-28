@@ -1,0 +1,4 @@
+Project source code in this generated scaffold is provided for the recipient's use and modification.
+Third-party dependencies are subject to their own licenses. Brand assets, references, naming and
+trademark rights require separate clearance. Do not treat this note as a license grant from
+any third-party social platform or software author.

@@ -2,7 +2,7 @@
   "name": "s2s2s",
   "version": "0.1.0",
   "private": true,
-  "description": "S1 Source \u2192 S2 Synthesis \u2192 S3 Social. Social Media Automation Engine.",
+  "description": "S1 Source → S2 Synthesis → S3 Social. Social Media Automation Engine.",
   "engines": {
     "node": ">=22.18.0"
   },
@@ -24,21 +24,26 @@
     "rotate-keys": "node --env-file-if-exists=.env.local --import tsx scripts/rotate-keys.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1179.0",
+    "@aws-sdk/lib-storage": "^3.1179.0",
+    "@aws-sdk/s3-request-presigner": "^3.1179.0",
+    "lucide-react": "^0.468.0",
     "next": "^16.0.0",
+    "pg": "^8.13.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "lucide-react": "^0.468.0",
-    "pg": "^8.13.1",
+    "sharp": "^0.35.5",
     "zod": "^4.0.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@types/node": "^22.15.0",
     "@types/pg": "^8.11.11",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "eslint": "^9.17.0",
     "eslint-config-next": "^16.0.0",
-    "typescript": "^5.9.0",
-    "tsx": "^4.20.0"
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
   }
 }

@@ -24,11 +24,13 @@ export class S3Storage implements StorageAdapter {
   private bucket: string;
   private maxBytes: number;
 
-  constructor(cfg: MediaConfig) {
+  // `client` is injectable so adapter logic can be exercised against a fake
+  // in-memory S3 in tests (a fake-storage test, NOT a real-S3 claim).
+  constructor(cfg: MediaConfig, client?: S3Client) {
     if (!cfg.s3Bucket) throw new Error('storage/s3: MEDIA_S3_BUCKET required');
     this.bucket = cfg.s3Bucket;
     this.maxBytes = cfg.maxUploadBytes;
-    this.client = new S3Client({
+    this.client = client ?? new S3Client({
       region: cfg.s3Region,
       endpoint: cfg.s3Endpoint,
       forcePathStyle: cfg.s3ForcePathStyle,

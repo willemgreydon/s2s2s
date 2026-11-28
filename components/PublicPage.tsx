@@ -1,0 +1,32 @@
+import type { ReactNode } from 'react';
+import Link from 'next/link';
+
+/**
+ * Shared chrome for the unauthenticated public surface (landing + legal/support).
+ * Server component, no client JS, crawlable for developer-portal review. The
+ * authenticated application lives at /app and is never rendered here.
+ */
+export default function PublicPage({ children }: { children: ReactNode }) {
+  return (
+    <div className="public-shell">
+      <header className="public-head">
+        <Link href="/" className="wordmark" aria-label="s2s2s — home">s2s2s<span>.</span></Link>
+        <nav className="public-head-nav" aria-label="Primary">
+          <Link href="/support">Support</Link>
+          <Link href="/login" className="primary small">Sign in</Link>
+        </nav>
+      </header>
+      <main className="public-main">{children}</main>
+      <footer className="public-foot">
+        <span className="top-logo wordmark">s2s2s<span>.</span></span>
+        <nav aria-label="Legal and support">
+          <Link href="/privacy">Privacy</Link>
+          <Link href="/terms">Terms</Link>
+          <Link href="/data-deletion">Data deletion</Link>
+          <Link href="/support">Support</Link>
+        </nav>
+        <small className="muted">A Mitterberger:Lab product · Private / restricted access</small>
+      </footer>
+    </div>
+  );
+}

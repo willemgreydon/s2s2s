@@ -35,24 +35,43 @@ Authorization is **initiated** from (authenticated, `channels.manage`):
 
 ## Implemented providers
 
-### Meta — Facebook Pages + Instagram (one Meta app)
+### Meta — Instagram (Unified Login) + Facebook Pages (one Meta app: S2S2S Social, App ID `1701553311469504`)
 
-Facebook and Instagram authorize through the **same** Meta app and the same callback.
+Both authorize through the **same** Meta app and the same callback, built on **Facebook
+Login for Business / Instagram API with Unified Login**. See
+`docs/decisions/ADR-0001-meta-unified-login.md`.
 
-- **Auth strategy:** `meta_facebook_login` (confidential client; no PKCE — protected by
-  `state` + exact redirect + client secret)
+- **Auth strategy:** `meta_unified_login` (confidential client; no PKCE — protected by
+  `state` + exact redirect + client secret + the `config_id`)
 - **Authorization endpoint:** `https://www.facebook.com/{META_GRAPH_VERSION}/dialog/oauth`
-  (default `v27.0`), scopes comma-separated
-- **Env vars:** `META_CLIENT_ID`, `META_CLIENT_SECRET`, `META_GRAPH_VERSION`
-- **Callback:** the single callback URL above
+  (default `v27.0`). The URL carries **`config_id` (the Login Configuration ID) and
+  `response_type=code` — NOT `scope`** (Meta: "config_id has replaced scope, which should
+  not be used"). Permissions + assets live in the configuration.
+- **Token:** the code exchanges for a **Business Integration System User Access Token
+  (BISU / "System-user access token / SUAT")** — not a user token. Exchange is
+  `GET graph.facebook.com/{v}/oauth/access_token?client_id&client_secret&code` (no
+  `fb_exchange_token`, no `redirect_uri`). `/me` is the system user; IG accounts via
+  `/me/assigned_instagram_accounts`, Pages via `/me/assigned_pages`.
+- **Separate configurations per use case** (the dashboard produced one each): the
+  `facebook` provider uses `META_FACEBOOK_CONFIG_ID`, the `instagram` provider uses
+  `META_INSTAGRAM_CONFIG_ID`. Each flow requests ONLY its own config.
+- **Env vars:** `META_CLIENT_ID`, `META_CLIENT_SECRET`, `META_GRAPH_VERSION`,
+  `META_FACEBOOK_CONFIG_ID`, `META_INSTAGRAM_CONFIG_ID`
+- **Callback:** the single callback URL above. **Must be registered under each
+  configuration's Redirect URL in the dashboard — currently `oauth_redirect_uris` is
+  unset (verified via MCP), so this is an outstanding manual action.**
 
-| Provider (`provider=`) | Requested scopes | Required Meta products | Account type |
+| Provider (`provider=`) | Configuration permissions (not sent as `scope`) | Config env var | Account type |
 |---|---|---|---|
-| `facebook` | `pages_show_list`, `pages_manage_posts`, `pages_read_engagement`, `business_management` | Facebook Login for Business + Pages API | `facebook_page` |
-| `instagram` | `instagram_basic`, `instagram_content_publish`, `pages_show_list` | Instagram API with Facebook Login (Instagram Graph) | `instagram_professional` |
+| `facebook` | `public_profile`, `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `business_management` | `META_FACEBOOK_CONFIG_ID` | `facebook_page` |
+| `instagram` | `public_profile`, `instagram_basic`, `instagram_content_publish` | `META_INSTAGRAM_CONFIG_ID` | `instagram_professional` |
 
-Requested scopes ≠ granted scopes. `pages_manage_posts`, `instagram_content_publish`
-and `business_management` require Meta **App Review** before non-test use.
+Verified scope identifiers (official Unified Login permissions doc): the plain
+`instagram_basic` / `instagram_content_publish` — **not** the `instagram_business_*`
+variants (those are the Instagram-Login setup) and **not** the non-existent
+`instagram_content_publishing`. Configuration permissions ≠ granted access: Standard
+Access tests with app-role users; connecting others needs **Advanced Access (App Review)**
+and **Live mode**.
 
 ### LinkedIn — two DISTINCT app identities
 
@@ -95,12 +114,20 @@ app's portal:
 
 ## Not implemented (no callback to register yet)
 
-These are modeled honestly in `lib/shared/providers.ts` and consume **no** environment
-variables today. Do not register callbacks expecting them to work.
+These are modeled honestly in `lib/shared/providers.ts`. Except Threads (below) they
+consume **no** environment variables today. Do not register callbacks expecting them to work.
+
+**Threads** is represented as an **independent OAuth strategy** (`threads_oauth`): its OWN
+app credentials (`THREADS_CLIENT_ID` / `THREADS_CLIENT_SECRET`) and OWN host
+(`threads.net` / `graph.threads.net`) — never the Meta Graph credentials. It is gated
+`ACCESS_REVIEW_REQUIRED` (no Threads accounts exist yet; Threads API review pending), so
+`startAuthorization()` refuses it even once credentials are set. No adapter yet; no
+callback to register until it is activated. Scopes when activated: `threads_basic`,
+`threads_content_publish`.
 
 | Provider | `implState` | Why it is not live |
 |---|---|---|
-| `threads` | `NOT_IMPLEMENTED` | Threads API, authorization and publishing not built |
+| `threads` | `ACCESS_REVIEW_REQUIRED` | Independent `threads_oauth` strategy wired but inert: no accounts yet, Threads API review pending, no adapter |
 | `youtube` | `NOT_IMPLEMENTED` | YouTube Data API upload/quota not built |
 | `pinterest` | `NOT_IMPLEMENTED` | Pinterest API not built |
 | `x` | `NOT_IMPLEMENTED` | X API (commercial access) not built |
@@ -114,8 +141,13 @@ OAuth / app-password client).
 ## Pre-registration checklist
 
 1. Set `APP_URL` for the target environment (prod = `https://s2s2s.mitterbergerlab.at`).
-2. Register the exact callback URL above at each portal.
-3. Paste `META_CLIENT_ID`/`META_CLIENT_SECRET` and/or the LinkedIn Personal
+2. Register the exact callback URL above at each portal. **For Meta, the redirect URL is
+   set inside each Unified Login / Facebook Login for Business configuration's "Redirect
+   URL" field** (App Dashboard → Use cases → Customize → API setup with Unified login).
+3. Paste `META_CLIENT_ID`/`META_CLIENT_SECRET` + the two Login Configuration IDs
+   (`META_FACEBOOK_CONFIG_ID`, `META_INSTAGRAM_CONFIG_ID`) and/or the LinkedIn Personal
    (`LINKEDIN_CLIENT_ID`/`LINKEDIN_CLIENT_SECRET`) and Community
    (`LINKEDIN_COMMUNITY_CLIENT_ID`/`LINKEDIN_COMMUNITY_CLIENT_SECRET`) pairs — each app's own.
-4. Keep `PUBLISHING_ENABLED` unset until a provider is authorized and verified.
+4. Request **Advanced Access** (App Review) for the configuration's permissions and set the
+   app to **Live mode** before connecting accounts without an app role.
+5. Keep `PUBLISHING_ENABLED` unset until a provider is authorized and verified.

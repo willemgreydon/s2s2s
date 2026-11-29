@@ -98,8 +98,9 @@ export default function Privacy() {
           attempt history, provider receipts and job execution state; and server/security logs.</p>
         <p><strong>Information received from connected social platforms.</strong> When you authorize a
           connection we receive the account/page/organization identifier, the display name/profile metadata
-          the platform returns for that product, the OAuth access token (and a refresh token only where the
-          platform actually issues one), the scopes you granted and token expiry metadata. We do{' '}
+          the platform returns for that product, the access token (for Meta, a business-portfolio
+          System-User Access Token; a refresh token only where the platform actually issues one), the
+          scopes you granted and token expiry metadata. We do{' '}
           <strong>not</strong> request or receive your private messages, contact lists, follower lists, or
           audience analytics.</p>
         <p><strong>Information processed by our infrastructure providers.</strong> Our hosting and database
@@ -134,12 +135,21 @@ export default function Privacy() {
           <tbody>
             <tr><td>LinkedIn — Sign In &amp; Share (S2S2S Personal app)</td><td>Active</td><td><code>openid</code>, <code>profile</code>, <code>w_member_social</code> — your name and profile picture, and permission to post on your behalf</td></tr>
             <tr><td>LinkedIn — Organization / Community Management (S2S2S Community app)</td><td>Not approved; authorization gated off</td><td>Requested only after LinkedIn approval; cannot initiate authorization today</td></tr>
-            <tr><td>Facebook Pages</td><td>Modeled; no live traffic yet</td><td>Page-level publishing permissions, Page list</td></tr>
-            <tr><td>Instagram (Professional)</td><td>Modeled; no live traffic yet</td><td>Content publish, basic profile, Page list</td></tr>
+            <tr><td>Instagram (Professional) — Unified Login</td><td>Modeled; no live traffic yet</td><td><code>instagram_basic</code>, <code>instagram_content_publish</code>, <code>public_profile</code> — publish content and read basic profile</td></tr>
+            <tr><td>Facebook Pages — Login for Business</td><td>Modeled; no live traffic yet</td><td>Page list and Page-level publishing permissions</td></tr>
           </tbody>
         </table>
         <p>
-          We request only the permissions needed for the supported functionality and nothing more. OAuth
+          Instagram and Facebook Pages authorize through <strong>Meta Unified Login</strong> (Facebook Login
+          for Business). The token we receive is a <strong>System-User Access Token</strong> that belongs to
+          your business portfolio, not to the individual who logged in, and we store the business identifier
+          with it. Even where the configuration marks such a token as non-expiring, that is{' '}
+          <strong>not</strong> permanent authorization: it stops working — and we stop using it — when you
+          disconnect in the app, remove our app from your portfolio, or move the account, after which we ask
+          you to reconnect.
+        </p>
+        <p>
+          We request only the permissions needed for the supported functionality and nothing more. Access
           tokens are handled server-side only; our access is limited to the permissions you grant. You can
           disconnect an account in the application at any time, and separately revoke our access from the
           platform&rsquo;s own connected-apps settings (see §9 and <a href="/data-deletion">data deletion</a>).

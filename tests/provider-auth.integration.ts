@@ -3,6 +3,8 @@ process.env.ENCRYPTION_KEY_ID ||= 'k1';
 process.env.APP_URL ||= 'http://localhost:3000';
 process.env.META_CLIENT_ID ||= 'meta-app-123';
 process.env.META_CLIENT_SECRET ||= 'meta-secret';
+process.env.META_FACEBOOK_CONFIG_ID ||= 'cfg-123';   // Unified Login config_id (FB) — required for a configured Meta provider
+process.env.META_INSTAGRAM_CONFIG_ID ||= 'cfg-ig';
 process.env.LINKEDIN_CLIENT_ID ||= 'li-app-123';
 process.env.LINKEDIN_CLIENT_SECRET ||= 'li-secret';
 
@@ -11,7 +13,7 @@ import assert from 'node:assert/strict';
 import { randomUUID as uuid } from 'node:crypto';
 import { pool, q } from '../lib/server/db';
 import { sha256 } from '../lib/server/security';
-import { seal } from '../lib/server/vault';
+import { seal, open } from '../lib/server/vault';
 import {
   startAuthorization, consumeTransaction, recordExchange, type ConsumedTx, type ExchangeResult,
 } from '../lib/server/oauth';
@@ -47,16 +49,22 @@ const fbExchange = (over: Partial<ExchangeResult> = {}): ExchangeResult => ({
 test('authorized start creates a pending transaction; unconfigured provider errors', { skip: !RUN }, async () => {
   const r = await startAuthorization({ workspaceId: WS, userId: USER, sessionToken: SESSION, providerId: 'facebook' });
   assert.ok('url' in r && r.url.includes('facebook.com'));
-  assert.ok(!r.url.includes('code_challenge')); // facebook strategy declares no PKCE — never falsely claimed
-  const notImpl = await startAuthorization({ workspaceId: WS, userId: USER, sessionToken: SESSION, providerId: 'threads' });
-  assert.deepEqual(notImpl, { error: 'provider_not_implemented' });
+  const started = new URL((r as { url: string }).url);
+  assert.equal(started.searchParams.get('config_id'), 'cfg-123'); // Unified Login carries config_id…
+  assert.equal(started.searchParams.get('scope'), null);          // …and NEVER scope (Meta: scope must not be used)
+  assert.equal(started.searchParams.get('response_type'), 'code');
+  assert.ok(!r.url.includes('code_challenge')); // meta strategy declares no PKCE — never falsely claimed
+  // Threads is an independent OAuth strategy but gated ACCESS_REVIEW_REQUIRED (no accounts
+  // yet, review pending) — the implState barrier refuses it even if its creds were set.
+  const gated = await startAuthorization({ workspaceId: WS, userId: USER, sessionToken: SESSION, providerId: 'threads' });
+  assert.deepEqual(gated, { error: 'provider_access_review_required' });
 });
 
 test('a transaction is single-use; replay, expiry, wrong user/session/provider are rejected', { skip: !RUN }, async () => {
   const state = mkState();
   const txId = uuid();
   await q(`INSERT INTO provider_authorization_transactions(id,workspace_id,user_id,session_hash,provider,strategy,client_config_id,redirect_uri,scopes,state_hash,post_auth_dest,expires_at)
-    VALUES($1,$2,$3,$4,'facebook','meta_facebook_login','meta:x','${process.env.APP_URL}/api/oauth/callback','{}',$5,'/app?view=channels',now()+interval '10 min')`,
+    VALUES($1,$2,$3,$4,'facebook','meta_unified_login','meta:x','${process.env.APP_URL}/api/oauth/callback','{}',$5,'/app?view=channels',now()+interval '10 min')`,
     [txId, WS, USER, sha256(SESSION), sha256(state)]);
   // wrong session / wrong user → null (these do NOT consume the row)
   assert.equal(await consumeTransaction({ state, userId: USER, sessionToken: 'other' }), null);
@@ -70,14 +78,14 @@ test('a transaction is single-use; replay, expiry, wrong user/session/provider a
   // wrong provider binding → null (on its own row: a mismatched callback burns the single-use tx)
   const stP = mkState();
   await q(`INSERT INTO provider_authorization_transactions(id,workspace_id,user_id,session_hash,provider,strategy,client_config_id,redirect_uri,scopes,state_hash,post_auth_dest,expires_at)
-    VALUES($1,$2,$3,$4,'facebook','meta_facebook_login','meta:x','x','{}',$5,'/app?view=channels',now()+interval '10 min')`,
+    VALUES($1,$2,$3,$4,'facebook','meta_unified_login','meta:x','x','{}',$5,'/app?view=channels',now()+interval '10 min')`,
     [uuid(), WS, USER, sha256(SESSION), sha256(stP)]);
   assert.equal(await consumeTransaction({ state: stP, userId: USER, sessionToken: SESSION, providerFromCallback: 'linkedin' }), null);
 
   // expired transaction → null
   const st2 = mkState();
   await q(`INSERT INTO provider_authorization_transactions(id,workspace_id,user_id,session_hash,provider,strategy,client_config_id,redirect_uri,scopes,state_hash,post_auth_dest,expires_at)
-    VALUES($1,$2,$3,$4,'facebook','meta_facebook_login','meta:x','x','{}',$5,'/app?view=channels',now()-interval '1 min')`,
+    VALUES($1,$2,$3,$4,'facebook','meta_unified_login','meta:x','x','{}',$5,'/app?view=channels',now()-interval '1 min')`,
     [uuid(), WS, USER, sha256(SESSION), sha256(st2)]);
   assert.equal(await consumeTransaction({ state: st2, userId: USER, sessionToken: SESSION }), null);
 });
@@ -86,7 +94,7 @@ test('a transaction is single-use; replay, expiry, wrong user/session/provider a
 test('two concurrent callbacks for one transaction — exactly one consumes it', { skip: !RUN }, async () => {
   const state = mkState();
   await q(`INSERT INTO provider_authorization_transactions(id,workspace_id,user_id,session_hash,provider,strategy,client_config_id,redirect_uri,scopes,state_hash,post_auth_dest,expires_at)
-    VALUES($1,$2,$3,$4,'facebook','meta_facebook_login','meta:x','x','{}',$5,'/app?view=channels',now()+interval '10 min')`,
+    VALUES($1,$2,$3,$4,'facebook','meta_unified_login','meta:x','x','{}',$5,'/app?view=channels',now()+interval '10 min')`,
     [uuid(), WS, USER, sha256(SESSION), sha256(state)]);
   const [a, b] = await Promise.all([
     consumeTransaction({ state, userId: USER, sessionToken: SESSION }),
@@ -100,7 +108,7 @@ async function freshExchangedTx(over: Partial<ExchangeResult> = {}, reconnectAcc
   const state = uuid().replace(/-/g, '') + uuid().replace(/-/g, '');
   const txId = uuid();
   await q(`INSERT INTO provider_authorization_transactions(id,workspace_id,user_id,session_hash,provider,strategy,client_config_id,redirect_uri,scopes,state_hash,post_auth_dest,reconnect_account_id,expires_at)
-    VALUES($1,$2,$3,$4,'facebook','meta_facebook_login','meta:x','x','{}',$5,'/app?view=channels',$6,now()+interval '10 min')`,
+    VALUES($1,$2,$3,$4,'facebook','meta_unified_login','meta:x','x','{}',$5,'/app?view=channels',$6,now()+interval '10 min')`,
     [txId, WS, USER, sha256(SESSION), sha256(state), reconnectAccountId ?? null]);
   const tx = (await consumeTransaction({ state, userId: USER, sessionToken: SESSION }))!;
   await recordExchange(tx, fbExchange(over));
@@ -144,19 +152,26 @@ test('the vault-sealed account token opens through the narrow resolver', { skip:
   assert.equal(openAccountToken(row).token, 'PAGE_A_TOKEN');
 });
 
-test('a grant credential created by the exchange flow opens for refresh (AAD context consistency)', { skip: !RUN }, async () => {
+test('a grant credential created by the exchange flow seals/opens with the credential ROW id (AAD context consistency)', { skip: !RUN }, async () => {
   await freshExchangedTx();
   // Scope to THIS run's workspace + the exchange flow's grant subject — never "the latest",
   // which on a non-reset DB can grab a credential another test/run left mid-refresh.
-  const cid = (await q<{ id: string }>(
-    `SELECT c.id FROM provider_credentials c JOIN provider_grants g ON g.id=c.grant_id
-      WHERE c.workspace_id=$1 AND g.subject='fb-user-1' AND c.category='user_grant'`, [WS])).rows[0].id;
-  // Regression: recordExchange must seal with the credential ROW id, or this throws / returns STALE.
-  assert.equal(await refreshCredential(cid, { refresher: { async refresh() { return { kind: 'rotated', accessToken: 'ROT' }; } }, leaseOwner: 'w1' }), 'REFRESHED');
+  const c = (await q<{ id: string; grant_id: string; token_envelope: string }>(
+    `SELECT c.id, c.grant_id, c.token_envelope FROM provider_credentials c JOIN provider_grants g ON g.id=c.grant_id
+      WHERE c.workspace_id=$1 AND g.subject='fb-user-1' AND c.category='user_grant'`, [WS])).rows[0];
+  // Regression (obs 14252): recordExchange must seal with the credential ROW id, not the
+  // grant id — otherwise reopening with the row-id context throws. The BISU is not
+  // programmatically refreshable (reauth), so the regression is proven by opening it.
+  const token = open(c.token_envelope, { workspaceId: WS, provider: 'facebook', category: 'user_grant', credentialId: c.id, grantId: c.grant_id });
+  assert.equal(token, 'USER-TOKEN');
 });
 
 // ── Refresh engine (fenced, provider-aware) ─────────────────────────────────────
-async function seedGrantCredential(provider = 'facebook'): Promise<string> {
+// 'test_refresh' is a SYNTHETIC provider (absent from PROVIDERS, so its refresh
+// strategy is undefined and the reauth short-circuit does not apply) used purely to
+// exercise the engine's rotate/CAS/lease mechanics. No shipping provider refreshes
+// programmatically today: Meta uses a BISU (reauth), LinkedIn is reauth by policy.
+async function seedGrantCredential(provider = 'test_refresh'): Promise<string> {
   const gid = uuid(), cid = uuid();
   await q(`INSERT INTO provider_grants(id,workspace_id,provider,strategy,client_config_id,subject) VALUES($1,$2,$3,'s','c',$4)`, [gid, WS, provider, 'subj-' + cid]);
   const env = seal(packToken({ access: 'OLD-ACCESS', refresh: 'OLD-REFRESH' }), { workspaceId: WS, provider, category: 'user_grant', credentialId: cid, grantId: gid });
@@ -175,9 +190,15 @@ test('valid refresh rotates the token and bumps the version', { skip: !RUN }, as
   assert.equal(row.state, 'valid');
 });
 
-test('an unsupported refresh strategy (linkedin=reauth) does not fake a refresh', { skip: !RUN }, async () => {
-  const cid = await seedGrantCredential('linkedin');
-  assert.equal(await refreshCredential(cid, { refresher: rotating(), leaseOwner: 'w1' }), 'UNSUPPORTED');
+test('reauth-only providers (meta BISU, linkedin) never fake a refresh', { skip: !RUN }, async () => {
+  // Meta Unified Login issues a BISU/SUAT refreshed only via the BISU Management API
+  // (not implemented) — so facebook/instagram are reauth, exactly like LinkedIn. The
+  // engine must refuse to fabricate a rotation for any of them, leaving state intact.
+  for (const provider of ['facebook', 'instagram', 'linkedin']) {
+    const cid = await seedGrantCredential(provider);
+    assert.equal(await refreshCredential(cid, { refresher: rotating(), leaseOwner: 'w1' }), 'UNSUPPORTED');
+    assert.equal((await q(`SELECT state FROM provider_credentials WHERE id=$1`, [cid])).rows[0].state, 'valid'); // untouched, not forced
+  }
 });
 
 test('a concurrently-leased credential returns LOCKED (no double refresh)', { skip: !RUN }, async () => {

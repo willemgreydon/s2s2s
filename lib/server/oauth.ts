@@ -44,11 +44,10 @@ export async function startAuthorization(ctx: StartContext): Promise<{ url: stri
   if (cfg.def.implState !== 'AVAILABLE') return { error: 'provider_access_review_required' };
   if (!cfg.configured) return { error: `configure_${cfg.def.strategy === 'linkedin_oidc' ? 'linkedin' : 'meta'}_credentials` };
 
-  // A single Meta grant can reach both Pages and linked Instagram professional
-  // accounts, so request the union of scopes for the meta strategy.
-  const scopes = cfg.def.strategy === 'meta_facebook_login'
-    ? [...new Set([...PROVIDERS.facebook.scopes, ...PROVIDERS.instagram.scopes])]
-    : cfg.def.scopes;
+  // Each provider's own configured scopes. Under Meta Unified Login these are carried by
+  // the config_id, not the URL — the list is the set that provider's configuration must
+  // contain, stored for verification against the granted scopes at exchange time.
+  const scopes = cfg.def.scopes;
   const txId = randomUUID();
   const state = randomBytes(32).toString('hex');
   const pkce = cfg.def.pkce ? makePkce() : null;
@@ -179,27 +178,45 @@ async function jsonOrThrow(response: Response, place: string): Promise<Record<st
   return body as Record<string, unknown>;
 }
 
+// Instagram API with Unified Login (Facebook Login for Business). Every call maps to a
+// documented endpoint — no fb_exchange_token (that is a USER-token operation; a BISU/SUAT
+// is not a user token), no /me/accounts. The code is exchanged for a Business Integration
+// System User Access Token, which becomes each discovered asset's token (one BISU covers
+// every shared asset in the portfolio). Docs:
+// https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started
 export const metaExchanger: AuthExchanger = {
   async exchange(tx, code) {
     const cfg = providerConfig(tx.provider)!;
     const graph = `https://graph.facebook.com/${META_GRAPH_VERSION()}`;
-    const short = await jsonOrThrow(await fetch(`${graph}/oauth/access_token?` + new URLSearchParams({
-      client_id: cfg.clientId!, client_secret: cfg.clientSecret!, redirect_uri: tx.redirect_uri, code })), 'Meta token');
-    const long = await jsonOrThrow(await fetch(`${graph}/oauth/access_token?` + new URLSearchParams({
-      grant_type: 'fb_exchange_token', client_id: cfg.clientId!, client_secret: cfg.clientSecret!,
-      fb_exchange_token: String(short.access_token) })), 'Meta long token');
-    const userToken = String(long.access_token);
-    const me = await jsonOrThrow(await fetch(`${graph}/me?` + new URLSearchParams({ fields: 'id', access_token: userToken })), 'Meta me');
-    const pages = await jsonOrThrow(await fetch(`${graph}/me/accounts?` + new URLSearchParams({
-      fields: 'id,name,access_token,instagram_business_account{id,username}', limit: '100', access_token: userToken })), 'Meta Pages');
+    // Per the Unified Login docs the exchange call takes only client_id + client_secret +
+    // code (no redirect_uri, no grant_type). The result IS the BISU access token.
+    const tok = await jsonOrThrow(await fetch(`${graph}/oauth/access_token?` + new URLSearchParams({
+      client_id: cfg.clientId!, client_secret: cfg.clientSecret!, code })), 'Meta token');
+    const bisu = String(tok.access_token);
+    // With a BISU, /me is the business integration system user (a stable subject id).
+    const me = await jsonOrThrow(await fetch(`${graph}/me?` + new URLSearchParams({ fields: 'id', access_token: bisu })), 'Meta me');
     const discovered: DiscoveredAccount[] = [];
-    for (const p of (pages.data as Array<Record<string, unknown>>) ?? []) {
-      if (!p.id || !p.access_token) continue;
-      discovered.push({ externalId: String(p.id), accountType: 'facebook_page', displayName: String(p.name ?? `Page ${p.id}`), token: String(p.access_token) });
-      const ig = p.instagram_business_account as { id?: string; username?: string } | undefined;
-      if (ig?.id) discovered.push({ externalId: ig.id, accountType: 'instagram_professional', displayName: ig.username ?? `IG ${ig.id}`, username: ig.username, token: String(p.access_token) });
+    // Instagram professional accounts shared on the BISU.
+    const igs = await jsonOrThrow(await fetch(`${graph}/me/assigned_instagram_accounts?` + new URLSearchParams({
+      fields: 'id,username', access_token: bisu })), 'Meta IG accounts');
+    for (const ig of (igs.data as Array<Record<string, unknown>>) ?? []) {
+      if (!ig.id) continue;
+      discovered.push({ externalId: String(ig.id), accountType: 'instagram_professional',
+        displayName: String(ig.username ?? `IG ${ig.id}`), username: ig.username ? String(ig.username) : undefined, token: bisu });
     }
-    return { subject: String(me.id), grantedScopes: [], userToken, userTokenExpiry: long.expires_in ? Date.now() + Number(long.expires_in) * 1000 : null, discovered };
+    // Pages shared on the BISU (system-user assigned_pages edge). Not every config shares
+    // Pages, so an absent/empty edge is tolerated, never an error.
+    const pages = await fetch(`${graph}/me/assigned_pages?` + new URLSearchParams({ fields: 'id,name', access_token: bisu }))
+      .then(r => r.json()).catch(() => ({})) as Record<string, unknown>;
+    for (const p of (pages.data as Array<Record<string, unknown>>) ?? []) {
+      if (!p.id) continue;
+      discovered.push({ externalId: String(p.id), accountType: 'facebook_page', displayName: String(p.name ?? `Page ${p.id}`), token: bisu });
+    }
+    // grantedScopes stays [] — requested ≠ granted; the actual granted permission set is
+    // not verified here (carry-forward limitation), so scope_verified stays false.
+    // BISU expiration is governed by the configuration (often "never"); it is NOT a user
+    // token lifetime, so no expires_in is assumed. A stopped token → reauthorize.
+    return { subject: String(me.id), grantedScopes: [], userToken: bisu, userTokenExpiry: null, discovered };
   },
 };
 
@@ -222,7 +239,9 @@ export const linkedinExchanger: AuthExchanger = {
 
 export function exchangerFor(provider: string): AuthExchanger | null {
   const strategy = PROVIDERS[provider]?.strategy;
-  if (strategy === 'meta_facebook_login') return metaExchanger;
+  if (strategy === 'meta_unified_login') return metaExchanger;
   if (strategy === 'linkedin_oidc') return linkedinExchanger;
+  // threads_oauth: no exchanger yet; the provider is gated (ACCESS_REVIEW_REQUIRED) so
+  // startAuthorization() refuses it before any callback can reach here.
   return null;
 }

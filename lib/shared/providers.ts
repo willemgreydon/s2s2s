@@ -28,7 +28,12 @@ export type ProviderImplState =
   | 'MANUAL_HANDOFF'          // API disallows our use case; export for manual posting
   | 'UNSUPPORTED';
 
-export type AuthStrategy = 'meta_facebook_login' | 'linkedin_oidc' | 'none';
+// meta_unified_login = Instagram API with Unified Login, built on Facebook Login
+// for Business: the authorization URL carries a Login Configuration ID (config_id)
+// instead of `scope`, and the exchange yields a Business Integration System User
+// Access Token (BISU/SUAT). threads_oauth = Threads' OWN app + host, independent of
+// the Meta Graph credentials. See docs/decisions/ADR-0001-meta-unified-login.md.
+export type AuthStrategy = 'meta_unified_login' | 'linkedin_oidc' | 'threads_oauth' | 'none';
 export type RefreshStrategy = 'none' | 'token_exchange' | 'refresh_token' | 'reauth';
 
 export type ProviderDef = {
@@ -52,21 +57,28 @@ export type ProviderDef = {
 
 export const PROVIDERS: Record<string, ProviderDef> = {
   facebook: {
-    id: 'facebook', name: 'Facebook Pages', strategy: 'meta_facebook_login', implState: 'AVAILABLE',
-    pkce: false, pkceNote: 'Meta Facebook Login (server-side, confidential client) does not require/standardize PKCE; protected by state + exact redirect + client secret.',
-    refresh: 'token_exchange', revoke: 'supported',
-    scopes: ['pages_show_list','pages_manage_posts','pages_read_engagement','business_management'],
+    id: 'facebook', name: 'Facebook Pages', strategy: 'meta_unified_login', implState: 'AVAILABLE',
+    pkce: false, pkceNote: 'Facebook Login for Business (server-side, confidential client, authorization-code grant) does not use PKCE; protected by state + exact redirect + client secret + the config_id.',
+    // BISU/SUAT: refreshed via the BISU Token Management API, NOT fb_exchange_token.
+    // Not implemented yet, so a stopped token means reauthorize (grounded, non-speculative).
+    refresh: 'reauth', revoke: 'supported',
+    // Under Unified Login these are configured into the config_id; `scope` is not sent.
+    // Kept here as the scope set the configuration MUST contain (verified at grant time).
+    scopes: ['public_profile','pages_show_list','pages_read_engagement','pages_manage_posts','business_management'],
     accountType: 'facebook_page', publishAdapter: true,
-    docs: 'https://developers.facebook.com/docs/graph-api/', eligibility: 'Page-level admin authorization; Pages discovered via /me/accounts.',
+    docs: 'https://developers.facebook.com/documentation/facebook-login/facebook-login-for-business', eligibility: 'Page as a shared business asset on the BISU; Pages discovered via /me/assigned_pages.',
   },
   instagram: {
-    id: 'instagram', name: 'Instagram (Professional)', strategy: 'meta_facebook_login', implState: 'AVAILABLE',
-    pkce: false, pkceNote: 'Discovered through the Facebook Login grant (Instagram API with Facebook Login); same transaction, no separate PKCE.',
-    refresh: 'token_exchange', revoke: 'supported',
-    scopes: ['instagram_basic','instagram_content_publish','pages_show_list'],
+    id: 'instagram', name: 'Instagram (Professional)', strategy: 'meta_unified_login', implState: 'AVAILABLE',
+    pkce: false, pkceNote: 'Instagram API with Unified Login rides the same Facebook Login for Business config_id grant; no separate PKCE.',
+    refresh: 'reauth', revoke: 'supported',
+    // Verified correct identifiers for Unified Login (official permissions doc): the
+    // plain instagram_* names — NOT instagram_business_* (Instagram-Login variants) and
+    // NOT the non-existent instagram_content_publishing. public_profile is required.
+    scopes: ['public_profile','instagram_basic','instagram_content_publish'],
     accountType: 'instagram_professional', publishAdapter: true,
-    docs: 'https://developers.facebook.com/docs/instagram-platform/',
-    eligibility: 'Professional (Business/Creator) account linked to an authorized Page. Personal accounts are not supported by the API.',
+    docs: 'https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login',
+    eligibility: 'Professional (Business/Creator) account shared as a business asset; discovered via /me/assigned_instagram_accounts. Facebook Page NOT required under Unified Login.',
   },
   linkedin: {
     id: 'linkedin', name: 'LinkedIn (Personal)', strategy: 'linkedin_oidc', implState: 'AVAILABLE',
@@ -92,7 +104,11 @@ export const PROVIDERS: Record<string, ProviderDef> = {
     docs: 'https://learn.microsoft.com/en-us/linkedin/marketing/community-management/',
     eligibility: 'Organization discovery + role validation + organization publishing. Requires the Community Management API products APPROVED on the separate "S2S2S Community" LinkedIn app. Destination access is verified through OAuth grants + authorized organization roles — never assumed from the developer app Page.',
   },
-  threads:   { id: 'threads', name: 'Threads', strategy: 'none', implState: 'NOT_IMPLEMENTED', pkce: false, refresh: 'none', revoke: 'unsupported', scopes: [], accountType: 'threads_profile', publishAdapter: false, docs: 'https://developers.facebook.com/docs/threads/' },
+  // Threads is an INDEPENDENT OAuth strategy: its own app credentials (THREADS_CLIENT_ID/
+  // SECRET) and its own host (threads.net / graph.threads.net) — never the Meta Graph
+  // credentials. Gated ACCESS_REVIEW_REQUIRED (no Threads accounts exist yet, app review
+  // pending), so startAuthorization() refuses to initiate it even once creds are set.
+  threads:   { id: 'threads', name: 'Threads', strategy: 'threads_oauth', implState: 'ACCESS_REVIEW_REQUIRED', pkce: false, pkceNote: 'Threads authorization-code flow uses a confidential client secret; PKCE is not part of its documented flow.', refresh: 'reauth', revoke: 'reauth_only', scopes: ['threads_basic','threads_content_publish'], accountType: 'threads_profile', publishAdapter: false, docs: 'https://developers.facebook.com/docs/threads/', eligibility: 'Independent Threads app credentials + Threads API access review. No adapter yet; represented but inert until credentials are supplied and access is approved.' },
   youtube:   { id: 'youtube', name: 'YouTube', strategy: 'none', implState: 'NOT_IMPLEMENTED', pkce: false, refresh: 'none', revoke: 'unsupported', scopes: [], accountType: 'youtube_channel', publishAdapter: false, docs: 'https://developers.google.com/youtube/v3' },
   pinterest: { id: 'pinterest', name: 'Pinterest', strategy: 'none', implState: 'NOT_IMPLEMENTED', pkce: false, refresh: 'none', revoke: 'unsupported', scopes: [], accountType: 'pinterest_board', publishAdapter: false, docs: 'https://developers.pinterest.com/docs/' },
   x:         { id: 'x', name: 'X', strategy: 'none', implState: 'NOT_IMPLEMENTED', pkce: false, refresh: 'none', revoke: 'unsupported', scopes: [], accountType: 'x_account', publishAdapter: false, docs: 'https://developer.x.com/' },

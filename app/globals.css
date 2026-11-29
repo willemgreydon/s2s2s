@@ -173,8 +173,16 @@
 .ws-intro-context{color:var(--muted);font-size:13px;margin:0 0 16px}
 .ws-intro-cta{display:flex;gap:10px;flex-wrap:wrap}
 .cta-kbd{font:10px "IBM Plex Mono",monospace;color:var(--muted2);border:1px solid rgba(14,15,17,.3);border-radius:4px;padding:1px 5px;margin-left:4px}
-.ws-brand-slot{flex-shrink:0;height:92px;width:92px;display:grid;place-items:center;border:1px solid var(--hairline);border-radius:14px;background:var(--recessed)}
+.ws-brand-slot{flex-shrink:0;height:92px;width:92px;display:grid;place-items:center;border:1px solid var(--hairline);border-radius:14px;background:var(--recessed);overflow:hidden}
 .ws-brand-mark{font-family:"Space Grotesk",Arial,sans-serif;font-weight:750;font-size:40px;color:var(--muted2);letter-spacing:-.04em}
+/* Organic Signal Engine (EXP-04) — bounded, compositor-only motion. --px/--py are
+   written by usePointerField (only when motion is enabled); 0 ⇒ identity transform. */
+.signal-shape{position:relative;display:block;--px:0;--py:0}
+.signal-shape>*{width:100%;height:100%;display:block}
+.signal-shape-img,.signal-shape .signal-blob{transform:translate3d(calc(var(--px)*5px),calc(var(--py)*5px),0) rotate(calc(var(--px)*1.4deg));transition:transform .45s var(--ease);will-change:transform}
+.signal-shape[data-animate] .signal-blob{animation:signal-drift 11s var(--ease) infinite}
+.ws-brand-shape{filter:drop-shadow(0 6px 16px rgba(0,0,0,.45))}
+@keyframes signal-drift{0%,100%{scale:1}50%{scale:1.035}}
 .onboard{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-bottom:13px}
 .onboard-step{display:flex;align-items:center;gap:10px;text-align:left;padding:12px 13px;border:1px solid #2a2c30;border-radius:10px;background:var(--carbon);color:var(--muted);transition:border-color var(--dur),color var(--dur)}
 .onboard-step:hover{border-color:#3a4038;color:var(--paper)}

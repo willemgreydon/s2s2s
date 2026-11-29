@@ -10,6 +10,7 @@ import { ProviderIcon } from './ProviderIcon';
 import { useModal } from './Floating';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { CommandPalette, type Command } from './CommandPalette';
+import { SignalShape, shapeForKey } from './brand/signal-engine';
 
 type Workspace={id:string;name:string;slug:string;role:string};
 type Content={id:string;workspace_id:string;title:string;caption:string;hashtags:string[];status:string;source_path:string|null;created_at:string;
@@ -271,9 +272,9 @@ export default function Dashboard(){
               <button className="secondary small" onClick={()=>setCmdOpen(true)}><CommandIcon size={14}/> Commands <kbd className="cta-kbd">⌘K</kbd></button>
             </div>
           </div>
-          {/* Reserved integration point for the canonical organic signal artwork — a neutral
-              workspace monogram stands in; no brand asset is fabricated here (§08). */}
-          <div className="ws-brand-slot" aria-hidden="true"><span className="ws-brand-mark">{(ws?.name?.trim()[0]||'S').toUpperCase()}</span></div>
+          {/* Overview brand integration point (§08.A). Renders the Organic Signal Engine:
+              canonical master when present, else the labelled experimental geometry adapter. */}
+          <div className="ws-brand-slot" aria-hidden="true"><SignalShape shape={shapeForKey(ws?.id||'s2s2s')} size={78} className="ws-brand-shape"/></div>
         </section>
         {setupDone<4&&<section className="onboard" aria-label="Workspace setup progress">
           {onboard.map((s,i)=><button key={s.label} className={'onboard-step'+(s.done?' done':'')+(s===nextStep?' next':'')} onClick={()=>changeView(s.to)}>

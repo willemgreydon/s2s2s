@@ -8,6 +8,8 @@
   },
   "scripts": {
     "dev": "next dev",
+    "validate-assets": "node --import tsx scripts/validate-assets.ts",
+    "prebuild": "node --import tsx scripts/validate-assets.ts",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
@@ -24,7 +26,8 @@
     "rotate-keys": "node --env-file-if-exists=.env.local --import tsx scripts/rotate-keys.ts",
     "remediate-media": "node --env-file-if-exists=.env.local --import tsx scripts/remediate-media.ts",
     "perf-media": "node --env-file-if-exists=.env.local --import tsx scripts/perf-media.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:full": "bash scripts/e2e-db.sh run"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1179.0",

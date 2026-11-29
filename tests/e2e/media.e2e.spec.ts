@@ -58,8 +58,17 @@ test('media: upload, verified listing, preview, rendition processing, completion
   }
 
   // Workspace switch must not show the previous workspace's media (isolation).
-  await page.getByLabel('Current workspace').selectOption({ index: 1 });
+  // The experience upgrade replaced the native <select> with a custom switcher
+  // (role=dialog of role=option), so drive it the same way interaction.e2e does.
+  const switcher = page.getByRole('button', { name: /Current workspace:/ });
+  await switcher.click();
+  const dialog = page.getByRole('dialog', { name: 'Switch workspace' });
+  const originalWs = (await dialog.locator('[role="option"][aria-selected="true"] .ws-option-name').textContent())?.trim() ?? '';
+  await dialog.locator('[role="option"][aria-selected="false"]').first().click();
   await expect(page.getByText('No verified media yet')).toBeVisible({ timeout: 10_000 });
-  await page.getByLabel('Current workspace').selectOption({ index: 0 });
+
+  // Switch back to the original workspace → its verified media is still present.
+  await switcher.click();
+  await dialog.getByRole('option').filter({ hasText: originalWs }).click();
   await expect(page.locator('.asset-tile', { hasText: '120×90' })).toBeVisible({ timeout: 10_000 });
 });

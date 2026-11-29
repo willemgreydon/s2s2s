@@ -46,16 +46,22 @@ test('composer: preview reflects content + honest length limit, failed save pres
   await expect(dialog.getByText(/over limit/)).toBeVisible();
 
   // A failed save keeps the modal open, shows an in-dialog error, and preserves input.
-  await page.route('**/api/content', route => route.abort());
+  // Fulfill with a 500 rather than route.abort(): Playwright answers the request
+  // itself, so it is NEVER forwarded to the server (WebKit's abort still delivers
+  // the body, which would leak a phantom draft and double the Studio listing).
+  await page.route('**/api/content', route => route.fulfill({
+    status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Simulated server failure' }),
+  }));
   await dialog.getByRole('button', { name: /Save draft/ }).click();
   await expect(dialog.getByRole('alert')).toBeVisible();
   await expect(dialog).toBeVisible();
   await expect(dialog.getByLabel('Title')).toHaveValue('E2E composer draft');
   await page.unroute('**/api/content');
 
-  // The real API persists the draft: success notice + the record appears in Studio.
+  // The real API persists the draft: success notice + EXACTLY ONE record in Studio
+  // (count asserts the intended interaction and still catches a real duplicate).
   await dialog.getByLabel(/Caption/).fill('Final caption for the draft');
   await dialog.getByRole('button', { name: /Save draft/ }).click();
   await expect(page.getByText('Draft created. Review before scheduling.')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'E2E composer draft' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'E2E composer draft' })).toHaveCount(1);
 });

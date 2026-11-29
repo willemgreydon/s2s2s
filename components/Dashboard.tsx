@@ -251,7 +251,7 @@ export default function Dashboard(){
   ];
   return <div className="app-layout">
     <header className="topbar"><div className="top-left">
-      <button className="menu-btn" aria-label="Open menu" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(true)}><Menu size={22}/></button>
+      <button className="menu-btn" aria-label="Open menu" aria-expanded={sidebarOpen} onClick={e=>{e.currentTarget.focus();setSidebarOpen(true);}}><Menu size={22}/></button>
       <span className="top-logo">s2s2s.</span>
       <WorkspaceSwitcher workspaces={data.workspaces} activeId={workspaceId} onSelect={setWorkspaceId} className="ws-header"/></div>
       <div className="top-actions"><span className="top-health"><span className="status-dot"/> SYSTEM ONLINE</span><button className="cmd-trigger" aria-label="Open command palette" title="Search commands (⌘K)" onClick={()=>setCmdOpen(true)}><CommandIcon size={15}/><span className="cmd-trigger-label">Search</span><kbd>⌘K</kbd></button><button className="icon-button" title="Refresh" aria-label="Refresh" onClick={()=>refresh().catch(e=>setError(String(e)))}><RefreshCw size={17}/></button>{can('content.create')&&<button className="primary small" aria-label="New signal" onClick={openComposer}><Plus size={16}/> <span className="btn-label">New signal</span></button>}</div></header>

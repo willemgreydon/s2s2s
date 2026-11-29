@@ -26,7 +26,14 @@ export const E2E_ENV: NodeJS.ProcessEnv = {
   ADMIN_PASSWORD,
   MEDIA_STORAGE_BACKEND: 'local',
   MEDIA_LOCAL_ROOT: MEDIA_ROOT,
+  // The isolated preview runs as NODE_ENV=production; the storage guard refuses
+  // local media in prod unless this is set. The e2e root is a disposable tmp dir
+  // (the sanctioned "single-host install" escape hatch) — real prod never sets it.
+  MEDIA_ALLOW_LOCAL_IN_PROD: 'true',
   FOLDER_AUTO_IMPORT: 'false',
+  // Isolated Next build output so the production preview coexists with a running
+  // `next dev` (which owns .next) instead of tripping the dev-server singleton.
+  NEXT_E2E_DIST_DIR: '.next-e2e',
   // PUBLISHING_ENABLED deliberately unset → fail-closed, zero provider traffic.
 };
 delete E2E_ENV.PUBLISHING_ENABLED;

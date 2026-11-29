@@ -23,6 +23,7 @@ export default function PublicPage({ children }: { children: ReactNode }) {
           <Link href="/privacy">Privacy</Link>
           <Link href="/terms">Terms</Link>
           <Link href="/data-deletion">Data deletion</Link>
+          <Link href="/imprint">Imprint</Link>
           <Link href="/support">Support</Link>
         </nav>
         <small className="muted">A Mitterberger:Lab product · Private / restricted access</small>

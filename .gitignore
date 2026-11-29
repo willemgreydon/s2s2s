@@ -16,3 +16,6 @@ playwright-report/
 .vercel
 .env*
 .neon
+
+# Phase 2 visual evidence (regenerate via screenshots.e2e.spec.ts)
+tests/e2e/__screens__/

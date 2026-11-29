@@ -116,3 +116,77 @@
 .public-foot nav a:hover{color:var(--paper)}
 .public-foot small{margin-left:auto}
 @media(max-width:700px){.signal-steps{grid-template-columns:1fr}.public-foot small{margin-left:0;width:100%}}
+/* ── EXP-02/03 Phase 2 — floating primitives · workspace switcher · command palette ──
+   Semantic motion (§09): compositor-friendly opacity/transform only; globally
+   disabled under prefers-reduced-motion (see the reduce block above). */
+:root{--dur-fast:.13s;--dur:.18s}
+@keyframes popIn{from{opacity:0;transform:translateY(-4px) scale(.985)}to{opacity:1;transform:none}}
+/* Floating surface — the one material every popover/palette shares: translucent
+   graphite, hairline border, controlled blur, layered depth, precise corners. */
+.floating-surface{background:rgba(32,34,39,.97);border:1px solid #3a3d44;border-radius:var(--radius);box-shadow:var(--shadow-float);backdrop-filter:blur(16px) saturate(1.1);-webkit-backdrop-filter:blur(16px) saturate(1.1);animation:popIn var(--dur-fast) var(--ease)}
+/* Command palette trigger (header) */
+.cmd-trigger{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--carbon);color:var(--muted);font-size:12px;transition:color var(--dur),border-color var(--dur)}
+.cmd-trigger:hover{color:var(--paper);border-color:#3a4038}
+.cmd-trigger kbd{font:10px "IBM Plex Mono",monospace;color:var(--muted2);border:1px solid var(--line);border-radius:4px;padding:1px 5px;background:var(--recessed)}
+/* Workspace switcher trigger */
+.ws-trigger{display:inline-flex;align-items:center;gap:9px;height:36px;max-width:230px;min-width:0;padding:0 9px;border:1px solid var(--line);border-radius:8px;background:var(--carbon);color:var(--paper);transition:border-color var(--dur),background var(--dur)}
+.ws-trigger:hover{border-color:#3a4038;background:var(--elevated)}
+.ws-emblem{height:26px;width:26px;flex-shrink:0;display:grid;place-items:center;border-radius:7px;background:var(--acid);color:var(--ink);font-weight:750;font-size:13px}
+.ws-name{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ws-caret{color:var(--muted);flex-shrink:0}
+.ws-trigger.ws-mobile{height:52px;width:100%;max-width:none;border-radius:11px;padding:0 14px;margin-bottom:20px}
+.ws-trigger.ws-mobile .ws-name{font-size:15px}
+.ws-trigger.ws-mobile .ws-emblem{height:34px;width:34px;font-size:15px}
+/* Workspace switcher popover */
+.ws-pop{padding:6px;display:flex;flex-direction:column}
+.ws-search{display:flex;align-items:center;gap:8px;padding:8px 10px;margin-bottom:4px;border-bottom:1px solid var(--hairline);color:var(--muted)}
+.ws-search input{flex:1;background:transparent;border:0;color:var(--paper);font-size:13px;outline:0;min-width:0}
+.ws-list{display:flex;flex-direction:column;gap:2px;overflow-y:auto}
+.ws-option{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--paper);transition:background var(--dur)}
+.ws-option:hover,.ws-option:focus-visible{background:var(--elevated)}
+.ws-option.selected{background:#1d2417;border-color:#2f3a24}
+.ws-option-text{min-width:0;display:flex;flex-direction:column;gap:2px}
+.ws-option-name{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ws-option-role{font:10px "IBM Plex Mono",monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--muted2)}
+.ws-check{margin-left:auto;color:var(--acid);flex-shrink:0}
+.ws-empty{padding:14px 10px;color:var(--muted);font-size:12px;margin:0}
+/* Command palette surface */
+.cmd-layer{align-items:flex-start;padding-top:12vh}
+.cmd-surface{position:relative;z-index:1;width:min(640px,94vw);max-height:min(66vh,560px);display:flex;flex-direction:column;overflow:hidden}
+.cmd-input{display:flex;align-items:center;gap:11px;padding:15px 17px;border-bottom:1px solid var(--hairline);color:var(--muted)}
+.cmd-input input{flex:1;background:transparent;border:0;color:var(--paper);font-size:15px;outline:0;min-width:0}
+.cmd-esc{font:10px "IBM Plex Mono",monospace;color:var(--muted2);border:1px solid var(--line);border-radius:5px;padding:2px 6px;flex-shrink:0}
+.cmd-list{overflow-y:auto;padding:7px}
+.cmd-group-label{font:10px "IBM Plex Mono",monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--muted2);padding:7px 10px 5px}
+.cmd-opt{display:flex;align-items:center;gap:11px;width:100%;text-align:left;padding:9px 10px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--paper)}
+.cmd-opt.active{background:var(--elevated);border-color:var(--hairline)}
+.cmd-opt-icon{display:grid;place-items:center;color:var(--muted);flex-shrink:0}
+.cmd-opt.active .cmd-opt-icon{color:var(--acid)}
+.cmd-opt-label{font-size:13px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cmd-opt-hint{font:10px "IBM Plex Mono",monospace;letter-spacing:.04em;color:var(--muted2);flex-shrink:0;text-transform:uppercase}
+.cmd-opt-enter{color:var(--muted2);flex-shrink:0}
+.cmd-empty{padding:28px 16px;text-align:center;color:var(--muted);font-size:13px;margin:0}
+/* Overview — operational home intro, onboarding strip, actionable metric cards */
+.ws-intro{display:flex;gap:22px;align-items:center;justify-content:space-between;border:1px solid var(--hairline);background:var(--carbon);border-radius:12px;padding:22px 24px;margin-bottom:13px}
+.ws-intro-main{min-width:0}
+.ws-intro-title{font-family:"Space Grotesk",Arial,sans-serif;font-size:clamp(22px,2.6vw,30px);letter-spacing:-.04em;margin:10px 0 7px}
+.ws-intro-context{color:var(--muted);font-size:13px;margin:0 0 16px}
+.ws-intro-cta{display:flex;gap:10px;flex-wrap:wrap}
+.cta-kbd{font:10px "IBM Plex Mono",monospace;color:var(--muted2);border:1px solid rgba(14,15,17,.3);border-radius:4px;padding:1px 5px;margin-left:4px}
+.ws-brand-slot{flex-shrink:0;height:92px;width:92px;display:grid;place-items:center;border:1px solid var(--hairline);border-radius:14px;background:var(--recessed)}
+.ws-brand-mark{font-family:"Space Grotesk",Arial,sans-serif;font-weight:750;font-size:40px;color:var(--muted2);letter-spacing:-.04em}
+.onboard{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-bottom:13px}
+.onboard-step{display:flex;align-items:center;gap:10px;text-align:left;padding:12px 13px;border:1px solid #2a2c30;border-radius:10px;background:var(--carbon);color:var(--muted);transition:border-color var(--dur),color var(--dur)}
+.onboard-step:hover{border-color:#3a4038;color:var(--paper)}
+.onboard-step.done{color:var(--paper)}
+.onboard-step.next{border-color:var(--acid)}
+.onboard-num{height:24px;width:24px;flex-shrink:0;display:grid;place-items:center;border-radius:50%;border:1px solid var(--line);font:600 12px "IBM Plex Mono",monospace;color:var(--muted)}
+.onboard-step.done .onboard-num{background:var(--acid);color:var(--ink);border-color:var(--acid)}
+.onboard-step.next .onboard-num{border-color:var(--acid);color:var(--acid)}
+.onboard-label{font-size:12px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.metric-card{width:100%;text-align:left;color:inherit;font:inherit;cursor:pointer;transition:border-color var(--dur)}
+button.metric-card:hover{border-color:#4c5e3e}
+.metric-go{display:inline-block;opacity:0;transition:opacity var(--dur);vertical-align:middle;color:var(--acid)}
+button.metric-card:hover .metric-go{opacity:1}
+@media(max-width:760px){.ws-intro{flex-direction:column;align-items:flex-start}.ws-brand-slot{display:none}.onboard{grid-template-columns:1fr 1fr}}
+@media(max-width:650px){.cmd-trigger-label,.cmd-trigger kbd{display:none}.cmd-trigger{padding:0 9px;width:36px}.onboard{grid-template-columns:1fr}.cmd-layer{padding-top:8vh}.ws-trigger.ws-header{max-width:none}}

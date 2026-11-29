@@ -1,12 +1,15 @@
 'use client';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, ArrowDownToLine, ArrowRight, CalendarDays, Check, CheckCircle2, ChevronDown,
-  ChevronLeft, ChevronRight, CircleAlert, Clock3, Code2, ExternalLink, FileText, FolderInput, GitBranch,
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Activity, ArrowDownToLine, ArrowRight, CalendarDays, Check, CheckCircle2,
+  ChevronLeft, ChevronRight, CircleAlert, Clock3, Code2, Command as CommandIcon, ExternalLink, FileText, FolderInput, GitBranch,
   LayoutDashboard, Library, LogOut, Menu, Plus, RadioTower, RefreshCw, Send, Settings2,
   ShieldCheck, X, Zap } from 'lucide-react';
 import { CHANNELS,PUBLISHABLE,composeCaption } from '@/lib/shared/providers';
 import { roleHas, type Permission, type Role } from '@/lib/shared/permissions';
 import { ProviderIcon } from './ProviderIcon';
+import { useModal } from './Floating';
+import { WorkspaceSwitcher } from './WorkspaceSwitcher';
+import { CommandPalette, type Command } from './CommandPalette';
 
 type Workspace={id:string;name:string;slug:string;role:string};
 type Content={id:string;workspace_id:string;title:string;caption:string;hashtags:string[];status:string;source_path:string|null;created_at:string;
@@ -72,7 +75,7 @@ function Chart({events}:{events:Event[]}){
 }
 export default function Dashboard(){
   const [data,setData]=useState<State|null>(null),[workspaceId,setWorkspaceId]=useState(''),[view,setView]=useState<View>('overview');
-  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[sidebarOpen,setSidebarOpen]=useState(false);
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[sidebarOpen,setSidebarOpen]=useState(false),[cmdOpen,setCmdOpen]=useState(false);
   const [newPost,setNewPost]=useState(false),[title,setTitle]=useState(''),[caption,setCaption]=useState(''),[hashtags,setHashtags]=useState('');
   const [scheduleId,setScheduleId]=useState<string|null>(null),[selectedAccounts,setSelectedAccounts]=useState<string[]>([]);
   const [scheduleTime,setScheduleTime]=useState('');
@@ -119,6 +122,9 @@ export default function Dashboard(){
   useEffect(()=>{if(!selectTx||!workspaceId)return;
     fetch(`/api/channels/discovered?workspaceId=${workspaceId}&transaction=${selectTx}`,{cache:'no-store'})
       .then(r=>r.ok?r.json():{discovered:[]}).then(d=>setDiscovered(d.discovered||[])).catch(()=>{});},[selectTx,workspaceId]);
+  // Global command palette shortcut (Cmd/Ctrl+K). Toggles even from inside inputs.
+  useEffect(()=>{const onKey=(e:KeyboardEvent)=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();setCmdOpen(o=>!o);}};
+    window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);},[]);
   const ws=data?.workspaces.find(w=>w.id===workspaceId);
   // Permission-aware UX only — the server re-checks every operation. Buttons the
   // current role cannot use are hidden to avoid dead-end 403s.
@@ -191,9 +197,9 @@ export default function Dashboard(){
       await loadMedia(ws.id);
     }catch(e){setMediaError(e instanceof Error?e.message:'Rendition request failed');}}
   if(!data)return <div className="loading-screen"><div className="brand-lg">s2s2s.</div><p>Loading signal intelligence…</p>{error&&<p role="alert">{error}</p>}</div>;
-  const metrics=[{signal:'S₁',name:'Ingested',value:contents.length,detail:'Content records'},
-    {signal:'S₂',name:'Transformed',value:contents.filter(c=>c.status!=='draft').length,detail:'Reviewed / scheduled'},
-    {signal:'S₃',name:'Published',value:publications.filter(p=>p.status==='published').length,detail:'Confirmed receipts'}];
+  const metrics:{signal:string;name:string;value:number;detail:string;to:View}[]=[{signal:'S₁',name:'Ingested',value:contents.length,detail:'Content records',to:'studio'},
+    {signal:'S₂',name:'Transformed',value:contents.filter(c=>c.status!=='draft').length,detail:'Reviewed / scheduled',to:'review'},
+    {signal:'S₃',name:'Published',value:publications.filter(p=>p.status==='published').length,detail:'Confirmed receipts',to:'pulse'}];
   // Operational cockpit data — every value derives from real state, never fabricated.
   const pipe=['scheduled','publishing','retry_wait','needs_reconcile','failed','published','blocked','cancelled','needs_reauth']
     .map(s=>({s,n:publications.filter(p=>p.status===s).length})).filter(x=>x.n>0);
@@ -220,18 +226,62 @@ export default function Dashboard(){
   const calDays=new Date(calYear,calMonth+1,0).getDate();
   const monthLabel=new Intl.DateTimeFormat('en-GB',{month:'long',year:'numeric'}).format(calBase);
   const calList=calDay?publications.filter(p=>dayKeyOf(p.scheduled_at)===calDay):publications;
+  // Onboarding readiness — every step's completion is derived from real workspace data.
+  const onboard:{label:string;done:boolean;to:View}[]=[
+    {label:'Connect channels',done:liveChannels.length>0,to:'channels'},
+    {label:'Import or create content',done:contents.length>0,to:'studio'},
+    {label:'Review content',done:contents.some(c=>c.status!=='draft'),to:'review'},
+    {label:'Schedule publication',done:publications.length>0,to:'calendar'}];
+  const setupDone=onboard.filter(s=>s.done).length;
+  const nextStep=onboard.find(s=>!s.done);
+  const readiness=`${liveChannels.length} channel${liveChannels.length===1?'':'s'} · ${contents.length} record${contents.length===1?'':'s'} · ${publishedP.length} confirmed publication${publishedP.length===1?'':'s'}`;
+  // Command palette actions — every entry performs a real operation the current role allows.
+  const commands:Command[]=[
+    ...NAV.map(([key,label,Icon])=>({id:'nav-'+key,group:'Navigate',label,keywords:'go to view '+key,icon:<Icon size={16} strokeWidth={1.8}/>,run:()=>changeView(key)})),
+    ...(can('content.create')?[
+      {id:'act-new',group:'Actions',label:'Create new signal',hint:'Compose',keywords:'draft post compose write new',icon:<Plus size={16}/>,run:openComposer},
+      {id:'act-import',group:'Actions',label:'Import content folders',keywords:'ingest source folder scan',icon:<FolderInput size={16}/>,run:()=>{changeView('sources');importNow();}},
+    ]:[]),
+    ...(drafts.length&&can('review.decide')?[{id:'act-review',group:'Actions',label:`Review drafts (${drafts.length})`,keywords:'approve editorial queue',icon:<ShieldCheck size={16}/>,run:()=>changeView('review')}]:[]),
+    ...(CHANNELS.some(c=>c.mode==='supported')&&can('channels.manage')?[{id:'act-connect',group:'Actions',label:'Connect a channel',keywords:'oauth authorize facebook instagram linkedin provider',icon:<Send size={16}/>,run:()=>changeView('channels')}]:[]),
+    {id:'act-refresh',group:'Actions',label:'Refresh workspace data',keywords:'reload sync',icon:<RefreshCw size={16}/>,run:()=>refresh().catch(e=>setError(String(e)))},
+    {id:'act-signout',group:'Actions',label:'Sign out',keywords:'logout leave',icon:<LogOut size={16}/>,run:()=>{mutate('/api/auth/logout').then(r=>{if(r)window.location.href='/login';});}},
+    ...data.workspaces.filter(w=>w.id!==workspaceId).map(w=>({id:'ws-'+w.id,group:'Workspace',label:'Switch to '+w.name,hint:w.role,keywords:'workspace change '+w.name,icon:<LayoutDashboard size={16}/>,run:()=>setWorkspaceId(w.id)})),
+  ];
   return <div className="app-layout">
     <header className="topbar"><div className="top-left">
       <button className="menu-btn" aria-label="Open menu" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(true)}><Menu size={22}/></button>
       <span className="top-logo">s2s2s.</span>
-      <div className="workspace-select" title="Current workspace"><span className="workspace-mark">S</span><select aria-label="Current workspace" value={workspaceId} onChange={e=>setWorkspaceId(e.target.value)}>{data.workspaces.map(w=><option value={w.id} key={w.id}>{w.name}</option>)}</select><ChevronDown size={14}/></div></div>
-      <div className="top-actions"><span className="top-health"><span className="status-dot"/> SYSTEM ONLINE</span><button className="icon-button" title="Refresh" aria-label="Refresh" onClick={()=>refresh().catch(e=>setError(String(e)))}><RefreshCw size={17}/></button>{can('content.create')&&<button className="primary small" aria-label="New signal" onClick={openComposer}><Plus size={16}/> <span className="btn-label">New signal</span></button>}</div></header>
+      <WorkspaceSwitcher workspaces={data.workspaces} activeId={workspaceId} onSelect={setWorkspaceId} className="ws-header"/></div>
+      <div className="top-actions"><span className="top-health"><span className="status-dot"/> SYSTEM ONLINE</span><button className="cmd-trigger" aria-label="Open command palette" title="Search commands (⌘K)" onClick={()=>setCmdOpen(true)}><CommandIcon size={15}/><span className="cmd-trigger-label">Search</span><kbd>⌘K</kbd></button><button className="icon-button" title="Refresh" aria-label="Refresh" onClick={()=>refresh().catch(e=>setError(String(e)))}><RefreshCw size={17}/></button>{can('content.create')&&<button className="primary small" aria-label="New signal" onClick={openComposer}><Plus size={16}/> <span className="btn-label">New signal</span></button>}</div></header>
     <nav className="nav-bar" aria-label="Main navigation">{NAV.map(([key,label,Icon])=><button key={key} className={'nav-tab '+(view===key?'active':'')} aria-current={view===key?'page':undefined} onClick={()=>changeView(key)}><Icon size={16} strokeWidth={1.8}/><span>{label}</span>{key==='review'&&contents.some(c=>c.status==='draft')?<em>{contents.filter(c=>c.status==='draft').length}</em>:null}</button>)}</nav>
       <main className="content-area"><div className="page-head"><div><Label>SYSTEM / {view.toUpperCase()}</Label><h1>{({overview:'Signal intelligence',sources:'Sources',studio:'Content studio',flow:'Signal flow',calendar:'Publication calendar',channels:'Connected channels',review:'Editorial review',pulse:'Performance pulse',library:'Asset library',developer:'Developer interface',settings:'System settings'} as Record<View,string>)[view]}</h1></div><span className="system-id">SYSTEM ID / S.001</span></div>
       {error&&<div className="alert error" role="alert"><CircleAlert size={18}/>{error}<button onClick={()=>setError('')} aria-label="Dismiss"><X size={16}/></button></div>}
       {notice&&<div className="alert success" role="status"><CheckCircle2 size={18}/>{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss"><X size={16}/></button></div>}
       {view==='overview'&&<>
-        <div className="metric-grid">{metrics.map(m=><div className="metric-card" key={m.signal}><div className="signal-prefix">{m.signal}</div><div className="metric-value">{m.value.toLocaleString()}</div><div className="metric-name">{m.name}</div><div className="metric-detail">{m.detail}</div></div>)}</div>
+        <section className="ws-intro">
+          <div className="ws-intro-main">
+            <Label>WORKSPACE / OPERATIONAL HOME</Label>
+            <h2 className="ws-intro-title">{ws?.name}</h2>
+            <p className="ws-intro-context">{readiness}{setupDone<4?` · ${setupDone}/4 setup steps complete`:' · fully provisioned'}</p>
+            <div className="ws-intro-cta">
+              {nextStep
+                ? <button className="primary small" onClick={()=>nextStep.to==='studio'&&can('content.create')?openComposer():changeView(nextStep.to)}>{nextStep.label}<ArrowRight size={14}/></button>
+                : can('content.create')&&<button className="primary small" onClick={openComposer}><Plus size={15}/> New signal</button>}
+              <button className="secondary small" onClick={()=>setCmdOpen(true)}><CommandIcon size={14}/> Commands <kbd className="cta-kbd">⌘K</kbd></button>
+            </div>
+          </div>
+          {/* Reserved integration point for the canonical organic signal artwork — a neutral
+              workspace monogram stands in; no brand asset is fabricated here (§08). */}
+          <div className="ws-brand-slot" aria-hidden="true"><span className="ws-brand-mark">{(ws?.name?.trim()[0]||'S').toUpperCase()}</span></div>
+        </section>
+        {setupDone<4&&<section className="onboard" aria-label="Workspace setup progress">
+          {onboard.map((s,i)=><button key={s.label} className={'onboard-step'+(s.done?' done':'')+(s===nextStep?' next':'')} onClick={()=>changeView(s.to)}>
+            <span className="onboard-num" aria-hidden="true">{s.done?<Check size={13}/>:i+1}</span>
+            <span className="onboard-label">{s.label}</span>
+          </button>)}
+        </section>}
+        <div className="metric-grid">{metrics.map(m=><button className="metric-card" key={m.signal} onClick={()=>changeView(m.to)} aria-label={`${m.name}: ${m.value}. Open ${m.to}`}><div className="signal-prefix">{m.signal}</div><div className="metric-value">{m.value.toLocaleString()}</div><div className="metric-name">{m.name}</div><div className="metric-detail">{m.detail} <ArrowRight size={11} className="metric-go"/></div></button>)}</div>
         <div className="cockpit-grid">
           <section className="panel"><div className="panel-head"><h2>Publication pipeline</h2><button className="text-button" onClick={()=>changeView('calendar')}>Calendar <ArrowRight size={14}/></button></div>
             {pipe.length?<div className="pipeline-stats">{pipe.map(x=><button className="pipe-stat" key={x.s} onClick={()=>changeView('calendar')}><b>{x.n}</b><span className={'pill state-'+x.s}>{x.s.replaceAll('_',' ')}</span></button>)}</div>
@@ -316,7 +366,7 @@ export default function Dashboard(){
       <footer className="app-footer"><span><span className="status-dot"/> LOCAL FIRST · CONTROLLED PUBLISHING</span><span>s2s2s / API v0.1</span></footer></main>
     {sidebarOpen&&<div className="mobile-nav" ref={navRef} role="dialog" aria-modal="true" aria-label="Navigation menu">
       <div className="mobile-nav-head"><span className="top-logo">s2s2s.</span><button className="icon-button" aria-label="Close menu" onClick={()=>setSidebarOpen(false)}><X size={22}/></button></div>
-      <div className="workspace-select"><span className="workspace-mark">S</span><select aria-label="Current workspace" value={workspaceId} onChange={e=>setWorkspaceId(e.target.value)}>{data.workspaces.map(w=><option value={w.id} key={w.id}>{w.name}</option>)}</select><ChevronDown size={16}/></div>
+      <WorkspaceSwitcher workspaces={data.workspaces} activeId={workspaceId} onSelect={setWorkspaceId} className="ws-mobile"/>
       <nav className="mobile-nav-list" aria-label="Main navigation">{NAV.map(([key,label,Icon])=><button key={key} className={view===key?'active':''} aria-current={view===key?'page':undefined} onClick={()=>changeView(key)}><Icon size={20} strokeWidth={1.7}/><span>{label}</span>{key==='review'&&contents.some(c=>c.status==='draft')?<em>{contents.filter(c=>c.status==='draft').length}</em>:null}</button>)}</nav>
       <div className="mobile-nav-foot"><span className="sidebar-status"><span className="status-dot"/> LOCAL WORKSPACE</span><span className="sidebar-credit">A MITTERBERGER:LAB PRODUCT</span></div></div>}
     {newPost&&<div className="modal-layer" ref={composerRef}><div className="modal-backdrop" onClick={closeComposer}/><form className="modal composer" role="dialog" aria-modal="true" aria-label="Compose signal" onSubmit={createPost}><div className="modal-head"><div><Label>S₂ / EDITORIAL STUDIO</Label><h2>Compose signal</h2></div><button type="button" className="icon-button" onClick={closeComposer} aria-label="Close"><X size={20}/></button></div>
@@ -342,32 +392,8 @@ export default function Dashboard(){
       <label>Publish at ({Intl.DateTimeFormat().resolvedOptions().timeZone})<input required type="datetime-local" value={scheduleTime} onChange={e=>setScheduleTime(e.target.value)}/></label>
       <fieldset className="account-select"><legend>Destination accounts</legend>{accounts.filter(a=>a.status==='connected').length?accounts.filter(a=>a.status==='connected').map(a=><label key={a.id}><input type="checkbox" checked={selectedAccounts.includes(a.id)} onChange={e=>setSelectedAccounts(x=>e.target.checked?[...x,a.id]:x.filter(t=>t!==a.id))}/><span>{a.display_name}<small>{a.provider}</small></span></label>):<p className="muted">No connected accounts. Connect one under Channels.</p>}</fieldset>
       <p className="helper-note">Every selected account creates an independent tracked publication. Publishing is irreversible on the destination platform.</p><div className="modal-actions"><button className="secondary" type="button" onClick={()=>setScheduleId(null)}>Cancel</button><button className="primary" type="submit" disabled={busy||!selectedAccounts.length||!scheduleTime}><CalendarDays size={16}/> Schedule</button></div></form></div>}
+    {cmdOpen&&<CommandPalette open onClose={()=>setCmdOpen(false)} commands={commands}/>}
   </div>;
-}
-// Shared dialog behaviour for every overlay: move focus into the dialog and trap
-// Tab within it, dismiss on Escape, restore focus to the opener on close, and lock
-// background scroll while open. No dependency — the three overlays keep their markup.
-function useModal(open:boolean,onClose:()=>void){
-  const ref=useRef<HTMLDivElement>(null);
-  const closeRef=useRef(onClose);
-  useEffect(()=>{closeRef.current=onClose;});
-  useEffect(()=>{if(!open)return;
-    const opener=document.activeElement as HTMLElement|null;
-    const items=()=>{const n=ref.current;return n?Array.from(n.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter(el=>el.offsetParent!==null):[];};
-    items()[0]?.focus();
-    const onKey=(e:KeyboardEvent)=>{
-      if(e.key==='Escape'){e.preventDefault();closeRef.current();return;}
-      if(e.key!=='Tab')return;
-      const f=items();if(!f.length)return;
-      const first=f[0],last=f[f.length-1];
-      if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
-      else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
-    };
-    document.addEventListener('keydown',onKey);
-    const prevOverflow=document.body.style.overflow;document.body.style.overflow='hidden';
-    return()=>{document.removeEventListener('keydown',onKey);document.body.style.overflow=prevOverflow;opener?.focus?.();};
-  },[open]);
-  return ref;
 }
 function Empty({title,body,onAction,action}:{title:string;body:string;onAction:()=>void;action:string}){
   return <div className="empty"><Zap size={25}/><h3>{title}</h3><p>{body}</p><button className="secondary small" onClick={onAction}>{action}<ArrowRight size={14}/></button></div>;

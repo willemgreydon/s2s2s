@@ -41,7 +41,33 @@ No code change is required. The migrations in `db/migrations/` run unmodified.
    (`db:setup` runs `migrate` then `setup-db`.)
 6. Redeploy production so functions pick up the new env.
 
+## Destructive reset (disposable targets only — hardened Pass-05)
+
+`npm run db:reset` is **fail-closed**: it is refused unless the target is an
+explicitly allowlisted *disposable* endpoint. The production endpoint can never
+be reset by this command, regardless of `NODE_ENV` or the database name. To reset
+a disposable test branch (e.g. Neon `br-bitter-cherry-bhwmvfnj`) or a local
+throwaway cluster, set ALL of:
+
+- `DB_RESET_ALLOWED_ENDPOINTS` — the target's endpoint identity. For Neon this is
+  the `ep-…` id with any `-pooler` suffix stripped (pooled and unpooled hosts
+  normalize to the same id); for a local cluster it is `host:port`
+  (e.g. `localhost:55406`). Comma/space-separated for multiple.
+- `CONFIRM_DB_RESET=<database name>` — the exact DB name in the URL.
+- `CONFIRM_DESTRUCTIVE=reset` — the explicit destructive acknowledgement.
+- (recommended) `DB_PROD_ENDPOINTS=<prod ep-id>` — declared prod endpoint(s),
+  always refused even if mistakenly allowlisted.
+
+Example (disposable local cluster):
+`DATABASE_URL=postgresql://postgres@localhost:55406/s2s2s_fresh DB_RESET_ALLOWED_ENDPOINTS=localhost:55406 CONFIRM_DB_RESET=s2s2s_fresh CONFIRM_DESTRUCTIVE=reset npm run db:reset`
+
+Anything whose endpoint identity cannot be positively verified (a non-Neon,
+non-loopback host) is refused. Full connection strings are never logged — only
+the normalized endpoint id and DB name. Guard logic: `assertResetAllowed` in
+`scripts/migrate.ts`; regression tests: `tests/migrate-reset-guard.test.ts`.
+
 ## Do NOT
 
-- Run `npm run db:reset` / `--reset` against production (destructive; guarded by `CONFIRM_DB_RESET`).
+- Run `npm run db:reset` / `--reset` against production — structurally refused;
+  the prod endpoint is never allowlistable (see above).
 - Create a paid plan without a second approval.

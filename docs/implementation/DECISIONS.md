@@ -13,8 +13,8 @@ Concise log of significant decisions. For larger ones, add an ADR under `docs/ad
 - **D3 — Plain SQL migrations with a tiny runner; no ORM / migration framework.**
   `scripts/migrate.ts` + `db/migrations/NNNN_*.sql`. Deterministic lexical ordering, per-file transaction, `schema_migrations(version,checksum)`, sha256 integrity check (modified applied migration = hard error), advisory lock for concurrency. Forward-only policy; rollback = new compensating migration. Keeps the scaffold's "no ORM" constraint.
 
-- **D4 — Destructive reset is guarded, not convenient.**
-  `db:reset` refuses unless `CONFIRM_DB_RESET` equals the target DB name and the URL/NODE_ENV doesn't look like production. Protects against accidental prod resets (safety constraint #4).
+- **D4 — Destructive reset is fail-closed against an explicit disposable allowlist.**
+  (Hardened Pass-05.) `db:reset` is refused unless ALL hold: the target's pool-normalized endpoint identity is *positively verified* (Neon `ep-…` with `-pooler` stripped, or a loopback `host:port` — anything else is unverifiable → refused); it is explicitly listed in `DB_RESET_ALLOWED_ENDPOINTS` (never derived from `DATABASE_URL`); it is **not** in `DB_PROD_ENDPOINTS` and `NODE_ENV` is not `production`; and both `CONFIRM_DB_RESET=<dbname>` and `CONFIRM_DESTRUCTIVE=reset` are supplied. `NODE_ENV` and the DB name are confirmations only, never authorizers — this supersedes the old "URL contains `prod`" heuristic, which could not tell a prod Neon branch from a disposable one. Logic is a pure, DB-free function (`assertResetAllowed` in `scripts/migrate.ts`), covered by `tests/migrate-reset-guard.test.ts` (13 cases). Safety constraint #4.
 
 - **D5 — ESLint flat config via `eslint-config-next` directly (no FlatCompat).**
   `eslint-config-next@16` ships flat-config arrays; `FlatCompat` double-wrapped them (circular JSON crash). Spread `core-web-vitals` + `typescript` configs directly. `next lint` is removed in Next 16, so `lint` calls `eslint` directly.

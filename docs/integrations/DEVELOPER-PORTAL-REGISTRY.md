@@ -33,7 +33,7 @@ listed for planning. Do not claim approved partnerships that do not exist.
 
 | Platform | Proposed app name | Products / permissions | Env vars |
 |---|---|---|---|
-| Meta | **S2S2S Meta** | Facebook Login for Business; Pages API (`pages_show_list`, `pages_manage_posts`, `pages_read_engagement`, `business_management`); Instagram API w/ Facebook Login (`instagram_basic`, `instagram_content_publish`) | `META_CLIENT_ID`, `META_CLIENT_SECRET` |
+| Meta | **S2S2S Social** (the name `S2S2S Meta` was rejected by Meta naming rules; do not retry it) — associate with Business Portfolio `1595407525103977` (Mitterberger:Lab) | Facebook Login for Business; Pages API (`pages_show_list`, `pages_manage_posts`, `pages_read_engagement`, `business_management`); Instagram API w/ Facebook Login (`instagram_basic`, `instagram_content_publish`) | `META_CLIENT_ID`, `META_CLIENT_SECRET` |
 | LinkedIn | **S2S2S Personal** | Sign In w/ OpenID Connect; Share on LinkedIn (`openid`, `profile`, `w_member_social`) | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` |
 | LinkedIn | **S2S2S Community** (future) | Community Management API (app review) — **not yet implemented** | — |
 | Google Cloud | **S2S2S** (future) | YouTube Data API — not implemented | — |

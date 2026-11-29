@@ -48,7 +48,10 @@ before(async () => {
 });
 after(async () => { if (RUN) { await rm(root, { recursive: true, force: true }); if (clipDir) await rm(clipDir, { recursive: true, force: true }); await q(`DELETE FROM workspaces WHERE id=$1`, [id.ws]); await pool.end(); } });
 // claimDueJob/runOneJob draw from a global due-queue — isolate each test's jobs so
-// a leftover queued job from a prior case can't be claimed in its place.
+// a leftover queued job from a prior case can't be claimed in its place. The global
+// queue also means integration files MUST run serially (test:integration uses
+// --test-concurrency=1): a concurrently-running file's due job would otherwise be
+// claimed here, leaving ours queued. Do not re-parallelize.
 beforeEach(async () => { if (RUN) await q(`DELETE FROM media_processing_jobs WHERE workspace_id=$1`, [id.ws]); });
 
 test('duplicate transformation requests coalesce to one job + one rendition (single-flight)', { skip }, async () => {

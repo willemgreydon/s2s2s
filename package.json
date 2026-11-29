@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "tsx --test tests/*.test.ts",
-    "test:integration": "tsx --test tests/*.integration.ts",
+    "test:integration": "tsx --test --test-concurrency=1 tests/*.integration.ts",
     "db:migrate": "node --env-file-if-exists=.env.local --import tsx scripts/migrate.ts",
     "db:setup": "node --env-file-if-exists=.env.local --import tsx scripts/migrate.ts && node --env-file-if-exists=.env.local --import tsx scripts/setup-db.ts",
     "db:reset": "node --env-file-if-exists=.env.local --import tsx scripts/migrate.ts --reset",

@@ -115,6 +115,9 @@ beforeEach(async () => {
   if (!RUN) return;
   // Isolate each test: claimDue() is a global queue, so wipe this workspace's
   // content (cascades to revisions/variants/targets/attempts/receipts/approvals).
+  // The global queue also requires integration files to run serially
+  // (test:integration uses --test-concurrency=1) — a concurrent file's due target
+  // could otherwise be claimed by this file's claimDue(). Do not re-parallelize.
   await q(`DELETE FROM content WHERE workspace_id=$1`, [WS]);
   await q(`DELETE FROM outbox_events WHERE workspace_id=$1`, [WS]);
 });

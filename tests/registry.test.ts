@@ -41,3 +41,31 @@ test('unconfigured provider reports CONFIGURATION_REQUIRED, not AVAILABLE', () =
   // A not-implemented provider stays honest regardless of config.
   assert.equal(providerConfig('threads')!.runtimeState, 'NOT_IMPLEMENTED');
 });
+
+test('dual LinkedIn apps resolve DISTINCT credentials — Personal and Community never cross', () => {
+  const saved = { id: process.env.LINKEDIN_CLIENT_ID, s: process.env.LINKEDIN_CLIENT_SECRET,
+                  cid: process.env.LINKEDIN_COMMUNITY_CLIENT_ID, cs: process.env.LINKEDIN_COMMUNITY_CLIENT_SECRET };
+  process.env.LINKEDIN_CLIENT_ID = 'personal-id'; process.env.LINKEDIN_CLIENT_SECRET = 'personal-secret';
+  process.env.LINKEDIN_COMMUNITY_CLIENT_ID = 'community-id'; process.env.LINKEDIN_COMMUNITY_CLIENT_SECRET = 'community-secret';
+
+  const personal = providerConfig('linkedin')!;
+  const community = providerConfig('linkedin_community')!;
+  // Credentials are isolated per app — no bleed in either direction.
+  assert.equal(personal.clientId, 'personal-id');
+  assert.equal(personal.clientSecret, 'personal-secret');
+  assert.equal(community.clientId, 'community-id');
+  assert.equal(community.clientSecret, 'community-secret');
+  // Client-config identity (the OAuth transaction binding key) is namespaced + distinct,
+  // so a code issued for one app can never be exchanged with the other's secret.
+  assert.equal(personal.clientConfigId, 'linkedin:personal-id');
+  assert.equal(community.clientConfigId, 'linkedin_community:community-id');
+  assert.notEqual(personal.clientConfigId, community.clientConfigId);
+  // Community stays approval-gated even fully configured (the startAuthorization barrier).
+  assert.equal(community.configured, true);
+  assert.equal(community.runtimeState, 'ACCESS_REVIEW_REQUIRED');
+  assert.notEqual(community.runtimeState, 'AVAILABLE');
+
+  for (const [k, v] of Object.entries({ LINKEDIN_CLIENT_ID: saved.id, LINKEDIN_CLIENT_SECRET: saved.s,
+      LINKEDIN_COMMUNITY_CLIENT_ID: saved.cid, LINKEDIN_COMMUNITY_CLIENT_SECRET: saved.cs }))
+    if (v === undefined) delete process.env[k]; else process.env[k] = v;
+});

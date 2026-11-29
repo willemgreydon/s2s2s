@@ -102,10 +102,20 @@ export default function Privacy() {
         <h2>10. Third-party platforms and infrastructure</h2>
         <p>
           Publishing sends your approved content to the social platforms you connect, under their
-          terms and privacy policies. The Service runs on third-party infrastructure (application
-          hosting, a managed database and, where configured, object storage). These providers
-          process data on our behalf as described in their terms.
-          {' '}<code>[SUBPROCESSOR LIST — TO BE VERIFIED]</code>.
+          terms and privacy policies. The Service runs on the following infrastructure
+          subprocessors, which process data on our behalf as described in their terms:
+        </p>
+        <ul>
+          <li><strong>Vercel</strong> — application and API hosting / CDN (deployment region
+            Frankfurt, Germany, EU).</li>
+          <li><strong>Neon</strong> — managed PostgreSQL database storing your account, content,
+            connection and audit data (region <code>aws-eu-central-1</code>, Frankfurt, Germany, EU).</li>
+          <li><strong>world4you</strong> — DNS for the <code>mitterbergerlab.at</code> domain.</li>
+        </ul>
+        <p>
+          Uploaded media is currently stored on the application host; no separate object-storage
+          subprocessor is in use. Any additional subprocessor will be added here before it processes
+          your data. {' '}<code>[ADDITIONAL SUBPROCESSORS / DPA STATUS — TO BE VERIFIED]</code>.
         </p>
 
         <h2>11. Security measures</h2>

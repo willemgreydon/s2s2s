@@ -69,13 +69,28 @@ export const PROVIDERS: Record<string, ProviderDef> = {
     eligibility: 'Professional (Business/Creator) account linked to an authorized Page. Personal accounts are not supported by the API.',
   },
   linkedin: {
-    id: 'linkedin', name: 'LinkedIn', strategy: 'linkedin_oidc', implState: 'AVAILABLE',
+    id: 'linkedin', name: 'LinkedIn (Personal)', strategy: 'linkedin_oidc', implState: 'AVAILABLE',
     pkce: false, pkceNote: 'LinkedIn member authorization-code flow uses a confidential client secret; PKCE is not part of its documented 3-legged flow for this product.',
     refresh: 'reauth', revoke: 'reauth_only',
     scopes: ['openid','profile','w_member_social'],
     accountType: 'linkedin_member', publishAdapter: true,
     docs: 'https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow',
-    eligibility: 'Member posting (w_member_social). Organization posting needs the Community Management API + app review (not implied by member access). Programmatic refresh tokens are used ONLY if the app is actually granted them.',
+    eligibility: 'Member posting (w_member_social) via the "S2S2S Personal" app. Organization posting needs the separate "S2S2S Community" app + Community Management API review (not implied by member access). Programmatic refresh tokens are used ONLY if the app is actually granted them.',
+  },
+  // Second, DISTINCT LinkedIn app identity ("S2S2S Community"). Organization
+  // publishing via the Community Management API. Approval-gated: implState stays
+  // ACCESS_REVIEW_REQUIRED until LinkedIn grants Community Management access, and
+  // startAuthorization() refuses any provider whose implState !== 'AVAILABLE', so
+  // this cannot initiate OAuth even once its own credentials are configured.
+  // Credentials are resolved from its OWN env pair (never the Personal app's).
+  linkedin_community: {
+    id: 'linkedin_community', name: 'LinkedIn (Community / Organization)', strategy: 'linkedin_oidc', implState: 'ACCESS_REVIEW_REQUIRED',
+    pkce: false, pkceNote: 'Same confidential-client flow as the Personal app, with its own client credentials; no PKCE in the documented 3-legged flow.',
+    refresh: 'reauth', revoke: 'reauth_only',
+    scopes: ['openid','profile','r_organization_social','w_organization_social','rw_organization_admin'],
+    accountType: 'linkedin_organization', publishAdapter: false,
+    docs: 'https://learn.microsoft.com/en-us/linkedin/marketing/community-management/',
+    eligibility: 'Organization discovery + role validation + organization publishing. Requires the Community Management API products APPROVED on the separate "S2S2S Community" LinkedIn app. Destination access is verified through OAuth grants + authorized organization roles — never assumed from the developer app Page.',
   },
   threads:   { id: 'threads', name: 'Threads', strategy: 'none', implState: 'NOT_IMPLEMENTED', pkce: false, refresh: 'none', revoke: 'unsupported', scopes: [], accountType: 'threads_profile', publishAdapter: false, docs: 'https://developers.facebook.com/docs/threads/' },
   youtube:   { id: 'youtube', name: 'YouTube', strategy: 'none', implState: 'NOT_IMPLEMENTED', pkce: false, refresh: 'none', revoke: 'unsupported', scopes: [], accountType: 'youtube_channel', publishAdapter: false, docs: 'https://developers.google.com/youtube/v3' },

@@ -32,8 +32,9 @@ is enabled. Configured (Production): to be filled as values are added to Vercel.
 |---|---|---|---|
 | `META_CLIENT_ID` / `META_CLIENT_SECRET` | 🔒 | ☐ | Facebook Pages + Instagram |
 | `META_GRAPH_VERSION` | ⬜ (`v27.0`) | ☐ | Graph API version |
-| `LINKEDIN_CLIENT_ID` / `LINKEDIN_CLIENT_SECRET` | 🔒 | ☐ | LinkedIn member posting |
-| `LINKEDIN_VERSION` | ⬜ (`202609`) | ☐ | LinkedIn version header |
+| `LINKEDIN_CLIENT_ID` / `LINKEDIN_CLIENT_SECRET` | 🔒 | ☐ | LinkedIn **Personal** (`provider=linkedin`) member posting |
+| `LINKEDIN_COMMUNITY_CLIENT_ID` / `LINKEDIN_COMMUNITY_CLIENT_SECRET` | 🔒 | ☐ | LinkedIn **Community** (`provider=linkedin_community`) — APPROVAL-GATED, inert until `implState`→`AVAILABLE` |
+| `LINKEDIN_VERSION` | ⬜ (`202609`) | ☐ | LinkedIn version header (both apps) |
 
 ## Media infrastructure
 

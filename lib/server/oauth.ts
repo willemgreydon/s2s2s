@@ -23,6 +23,7 @@ export function platformForAccountType(accountType: string): string {
   if (accountType === 'facebook_page') return 'facebook';
   if (accountType === 'instagram_professional') return 'instagram';
   if (accountType === 'linkedin_member') return 'linkedin';
+  if (accountType === 'linkedin_organization') return 'linkedin_community';
   return accountType;
 }
 
@@ -36,6 +37,11 @@ export async function startAuthorization(ctx: StartContext): Promise<{ url: stri
   const cfg = providerConfig(ctx.providerId);
   if (!cfg) return { error: 'unknown_provider' };
   if (PROVIDERS[ctx.providerId].strategy === 'none') return { error: 'provider_not_implemented' };
+  // Approval barrier: only providers whose implementation is actually AVAILABLE may
+  // start an authorization. This keeps approval-gated apps (e.g. linkedin_community
+  // / ACCESS_REVIEW_REQUIRED) inert even once their own credentials are configured —
+  // the one place that enforces "do not activate Community before external approval".
+  if (cfg.def.implState !== 'AVAILABLE') return { error: 'provider_access_review_required' };
   if (!cfg.configured) return { error: `configure_${cfg.def.strategy === 'linkedin_oidc' ? 'linkedin' : 'meta'}_credentials` };
 
   // A single Meta grant can reach both Pages and linked Instagram professional

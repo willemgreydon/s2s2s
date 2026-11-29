@@ -33,6 +33,7 @@ export type ProviderConfig = {
 
 function metaCreds() { return { id: process.env.META_CLIENT_ID || null, secret: process.env.META_CLIENT_SECRET || null }; }
 function linkedinCreds() { return { id: process.env.LINKEDIN_CLIENT_ID || null, secret: process.env.LINKEDIN_CLIENT_SECRET || null }; }
+function linkedinCommunityCreds() { return { id: process.env.LINKEDIN_COMMUNITY_CLIENT_ID || null, secret: process.env.LINKEDIN_COMMUNITY_CLIENT_SECRET || null }; }
 
 export function providerConfig(providerId: string): ProviderConfig | null {
   const def = PROVIDERS[providerId];
@@ -42,8 +43,12 @@ export function providerConfig(providerId: string): ProviderConfig | null {
     const c = metaCreds(); clientId = c.id; clientSecret = c.secret;
     clientConfigId = c.id ? `meta:${c.id}` : 'meta:unconfigured';
   } else if (def.strategy === 'linkedin_oidc') {
-    const c = linkedinCreds(); clientId = c.id; clientSecret = c.secret;
-    clientConfigId = c.id ? `linkedin:${c.id}` : 'linkedin:unconfigured';
+    // Two distinct LinkedIn apps: resolve each provider from its OWN credential
+    // pair so a code/token for one app is never exchanged with the other's secret.
+    const c = providerId === 'linkedin_community' ? linkedinCommunityCreds() : linkedinCreds();
+    clientId = c.id; clientSecret = c.secret;
+    const ns = providerId === 'linkedin_community' ? 'linkedin_community' : 'linkedin';
+    clientConfigId = c.id ? `${ns}:${c.id}` : `${ns}:unconfigured`;
   }
   const configured = !!(clientId && clientSecret);
   const runtimeState: ProviderImplState =

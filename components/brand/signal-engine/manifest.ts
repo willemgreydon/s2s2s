@@ -38,11 +38,15 @@ export const MASTERS_DIR = 'assets/brand/organic-signals/masters';
 export const ARCHIVE_NAME = 'S2S2S_Organic_Signal_Shapes_20x_1280px.zip';
 
 /**
- * Flip to true only after the 20 canonical master PNGs are placed under
- * PUBLIC_DIR (see that directory's README). While false, SignalShape renders
- * the experimental geometry adapter.
+ * Build-validated availability — NOT hand-edited. `scripts/validate-assets.ts`
+ * (run on `prebuild` and `npm run validate-assets`) inspects the real master PNGs
+ * under PUBLIC_DIR and regenerates `assets.generated.ts`; present is true ONLY
+ * when all 20 masters exist and are valid 1280×1280 PNGs. A missing/partial/corrupt
+ * set fails safe to false → SignalShape renders the experimental geometry adapter,
+ * never a broken <img>. To activate canonical artwork: drop the masters in and
+ * re-run validation; do not edit the generated flag directly.
  */
-export const CANONICAL_ASSETS_PRESENT = false;
+export { CANONICAL_ASSETS_PRESENT, CANONICAL_ASSET_STATUS } from './assets.generated';
 
 // 20 canonical slots. Semantic is round-robin across the vocabulary as a
 // provisional dev mapping; see DECISIONS.md EXP-04.

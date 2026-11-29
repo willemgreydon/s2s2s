@@ -1,14 +1,16 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
+import Atmosphere, { type AtmosphereIntensity } from './Atmosphere';
 
 /**
  * Shared chrome for the unauthenticated public surface (landing + legal/support).
- * Server component, no client JS, crawlable for developer-portal review. The
+ * Server component wrapping the decorative client Atmosphere layer. The
  * authenticated application lives at /app and is never rendered here.
  */
-export default function PublicPage({ children }: { children: ReactNode }) {
+export default function PublicPage({ children, atmosphere = 'reading' }: { children: ReactNode; atmosphere?: AtmosphereIntensity }) {
   return (
     <div className="public-shell">
+      <Atmosphere intensity={atmosphere} />
       <header className="public-head">
         <Link href="/" className="wordmark" aria-label="s2s2s — home">s2s2s<span>.</span></Link>
         <nav className="public-head-nav" aria-label="Primary">

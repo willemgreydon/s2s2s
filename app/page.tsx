@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function Home() {
   return (
-    <PublicPage>
+    <PublicPage atmosphere="hero">
       <section className="public-hero">
         <span className="public-badge"><span className="status-dot" aria-hidden="true" />Private / restricted access</span>
         <h1>Everything is a signal.</h1>

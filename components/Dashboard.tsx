@@ -11,6 +11,7 @@ import { useModal } from './Floating';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { CommandPalette, type Command } from './CommandPalette';
 import { SignalShape, shapeForKey } from './brand/signal-engine';
+import Atmosphere from './Atmosphere';
 
 type Workspace={id:string;name:string;slug:string;role:string};
 type Content={id:string;workspace_id:string;title:string;caption:string;hashtags:string[];status:string;source_path:string|null;created_at:string;
@@ -251,6 +252,7 @@ export default function Dashboard(){
     ...data.workspaces.filter(w=>w.id!==workspaceId).map(w=>({id:'ws-'+w.id,group:'Workspace',label:'Switch to '+w.name,hint:w.role,keywords:'workspace change '+w.name,icon:<LayoutDashboard size={16}/>,run:()=>setWorkspaceId(w.id)})),
   ];
   return <div className="app-layout">
+    <Atmosphere intensity="workspace"/>
     <header className="topbar"><div className="top-left">
       <button className="menu-btn" aria-label="Open menu" aria-expanded={sidebarOpen} onClick={e=>{e.currentTarget.focus();setSidebarOpen(true);}}><Menu size={22}/></button>
       <span className="top-logo">s2s2s.</span>

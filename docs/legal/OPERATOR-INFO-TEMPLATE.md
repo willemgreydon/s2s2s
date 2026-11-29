@@ -1,3 +1,9 @@
+> **SUPERSEDED (2026-11-29).** The operator is a registered Austrian sole
+> proprietorship (Claus Nisslmüller e.U.), not a non-commercial individual. Use
+> `LEGAL-OPERATOR-REGISTRY.md` and `lib/shared/legal.ts` as the source of truth.
+> This file is kept for history only; its "non-commercial natural person" framing
+> below is incorrect.
+
 # Operator information template — legal pages (§15)
 
 Copy-paste-ready. Fill each `DRAFT: …` value, then replace the `DRAFT` marker on

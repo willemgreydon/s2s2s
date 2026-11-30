@@ -18,6 +18,26 @@ import { PROVIDERS } from '../shared/providers';
 
 const TX_TTL_MS = 10 * 60 * 1000;
 
+// ── Stage-specific OAuth diagnostics (M06.01 §04) ───────────────────────────────
+// A typed failure that names the EXACT lifecycle stage, carried with a sanitized,
+// non-secret correlation id for operator-facing debugging. safeDetail may only ever
+// hold the provider's own error text or an HTTP status — never a token, code, secret
+// or password (jsonOrThrow already truncates to the provider message / status).
+export const OAUTH_STAGES = ['missing_credentials', 'missing_config', 'invalid_request', 'invalid_state',
+  'session_or_state_invalid', 'not_authorized', 'provider_declined', 'token_exchange_failed',
+  'identity_lookup_failed', 'asset_discovery_failed', 'no_assets_shared', 'persistence_failed',
+  'access_review_required', 'unknown'] as const;
+export type OAuthStage = typeof OAUTH_STAGES[number];
+export class OAuthStageError extends Error {
+  constructor(public stage: OAuthStage, public correlationId: string, public safeDetail?: string) {
+    super(stage);
+    this.name = 'OAuthStageError';
+  }
+}
+/** A short, non-secret id to correlate an operator-visible failure with server logs. */
+export function newCorrelationId(): string { return randomBytes(6).toString('hex'); }
+function safeMsg(e: unknown): string { return (e instanceof Error ? e.message : 'error').slice(0, 180); }
+
 /** The destination platform (= accounts.provider) a discovered account type belongs to. */
 export function platformForAccountType(accountType: string): string {
   if (accountType === 'facebook_page') return 'facebook';
@@ -186,37 +206,66 @@ async function jsonOrThrow(response: Response, place: string): Promise<Record<st
 // https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started
 export const metaExchanger: AuthExchanger = {
   async exchange(tx, code) {
+    const cid = newCorrelationId();
     const cfg = providerConfig(tx.provider)!;
     const graph = `https://graph.facebook.com/${META_GRAPH_VERSION()}`;
-    // Per the Unified Login docs the exchange call takes only client_id + client_secret +
-    // code (no redirect_uri, no grant_type). The result IS the BISU access token.
-    const tok = await jsonOrThrow(await fetch(`${graph}/oauth/access_token?` + new URLSearchParams({
-      client_id: cfg.clientId!, client_secret: cfg.clientSecret!, code })), 'Meta token');
-    const bisu = String(tok.access_token);
-    // With a BISU, /me is the business integration system user (a stable subject id).
-    const me = await jsonOrThrow(await fetch(`${graph}/me?` + new URLSearchParams({ fields: 'id', access_token: bisu })), 'Meta me');
+    // 1) Code → BISU access token. Per the Unified Login docs the exchange call takes
+    //    only client_id + client_secret + code (no redirect_uri, no grant_type).
+    let bisu: string;
+    try {
+      const tok = await jsonOrThrow(await fetch(`${graph}/oauth/access_token?` + new URLSearchParams({
+        client_id: cfg.clientId!, client_secret: cfg.clientSecret!, code })), 'token');
+      bisu = String(tok.access_token);
+      if (!bisu || bisu === 'undefined') throw new Error('empty access_token in response');
+    } catch (e) { throw new OAuthStageError('token_exchange_failed', cid, safeMsg(e)); }
+    // 2) /me → the business integration system user (a stable subject id).
+    let subject: string;
+    try {
+      const me = await jsonOrThrow(await fetch(`${graph}/me?` + new URLSearchParams({ fields: 'id', access_token: bisu })), 'me');
+      subject = String(me.id);
+    } catch (e) { throw new OAuthStageError('identity_lookup_failed', cid, safeMsg(e)); }
+    // 3) PROVIDER-SPECIFIC, fault-isolated asset discovery. The Facebook flow must NOT
+    //    call the Instagram edge: /me/assigned_instagram_accounts requires instagram_basic,
+    //    which a Pages (PAGES_API) configuration never grants, so it errors — and the old
+    //    code made that call MANDATORY for both providers, masking a perfectly good Page
+    //    as a generic "connection failed". Each provider reads only its own asset edge,
+    //    and an edge error is captured (not thrown) so stage 4 can classify it precisely.
     const discovered: DiscoveredAccount[] = [];
-    // Instagram professional accounts shared on the BISU.
-    const igs = await jsonOrThrow(await fetch(`${graph}/me/assigned_instagram_accounts?` + new URLSearchParams({
-      fields: 'id,username', access_token: bisu })), 'Meta IG accounts');
-    for (const ig of (igs.data as Array<Record<string, unknown>>) ?? []) {
-      if (!ig.id) continue;
-      discovered.push({ externalId: String(ig.id), accountType: 'instagram_professional',
-        displayName: String(ig.username ?? `IG ${ig.id}`), username: ig.username ? String(ig.username) : undefined, token: bisu });
+    let edgeError: string | null = null;
+    if (tx.provider === 'instagram') {
+      // Instagram professional accounts shared on the BISU (needs instagram_basic).
+      try {
+        const igs = await jsonOrThrow(await fetch(`${graph}/me/assigned_instagram_accounts?` + new URLSearchParams({
+          fields: 'id,username', access_token: bisu })), 'assigned_instagram_accounts');
+        for (const ig of (igs.data as Array<Record<string, unknown>>) ?? []) {
+          if (!ig.id) continue;
+          discovered.push({ externalId: String(ig.id), accountType: 'instagram_professional',
+            displayName: String(ig.username ?? `IG ${ig.id}`), username: ig.username ? String(ig.username) : undefined, token: bisu });
+        }
+      } catch (e) { edgeError = safeMsg(e); }
+    } else {
+      // Facebook Pages shared on the BISU (system-user assigned_pages edge).
+      try {
+        const pages = await jsonOrThrow(await fetch(`${graph}/me/assigned_pages?` + new URLSearchParams({
+          fields: 'id,name', access_token: bisu })), 'assigned_pages');
+        for (const p of (pages.data as Array<Record<string, unknown>>) ?? []) {
+          if (!p.id) continue;
+          discovered.push({ externalId: String(p.id), accountType: 'facebook_page', displayName: String(p.name ?? `Page ${p.id}`), token: bisu });
+        }
+      } catch (e) { edgeError = safeMsg(e); }
     }
-    // Pages shared on the BISU (system-user assigned_pages edge). Not every config shares
-    // Pages, so an absent/empty edge is tolerated, never an error.
-    const pages = await fetch(`${graph}/me/assigned_pages?` + new URLSearchParams({ fields: 'id,name', access_token: bisu }))
-      .then(r => r.json()).catch(() => ({})) as Record<string, unknown>;
-    for (const p of (pages.data as Array<Record<string, unknown>>) ?? []) {
-      if (!p.id) continue;
-      discovered.push({ externalId: String(p.id), accountType: 'facebook_page', displayName: String(p.name ?? `Page ${p.id}`), token: bisu });
+    // 4) Distinguish "the asset edge errored" (a missing permission / App Review / a
+    //    restricted dev-mode account) from "the client shared nothing" (asset not
+    //    selected during login, or not assigned to the app) — two different operator fixes.
+    if (!discovered.length) {
+      if (edgeError) throw new OAuthStageError('asset_discovery_failed', cid, edgeError);
+      throw new OAuthStageError('no_assets_shared', cid);
     }
     // grantedScopes stays [] — requested ≠ granted; the actual granted permission set is
     // not verified here (carry-forward limitation), so scope_verified stays false.
     // BISU expiration is governed by the configuration (often "never"); it is NOT a user
     // token lifetime, so no expires_in is assumed. A stopped token → reauthorize.
-    return { subject: String(me.id), grantedScopes: [], userToken: bisu, userTokenExpiry: null, discovered };
+    return { subject, grantedScopes: [], userToken: bisu, userTokenExpiry: null, discovered };
   },
 };
 

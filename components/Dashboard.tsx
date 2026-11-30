@@ -36,6 +36,28 @@ const NAV:[View,string,React.ComponentType<{size?:number;strokeWidth?:number}>][
 const CHAR_LIMITS:Record<string,number>={facebook:63206,instagram:2200,linkedin:3000,x:280,threads:500,tiktok:2200,youtube:5000,pinterest:500};
 const df=(value:string|null|undefined)=>value?new Intl.DateTimeFormat('en-GB',{
   day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(value)):'—';
+// Stage-specific, actionable guidance for an OAuth connection failure (M06.01 §04).
+// Keyed by the `error` code the callback redirects with; unknown codes fall back to a
+// humanized form of the code itself. No secret is ever surfaced — only the correlation ref.
+const OAUTH_ERROR_GUIDANCE:Record<string,string>={
+  invalid_connection_request:'The connection request was invalid. Open Channels and start again.',
+  configure_meta_credentials:'Meta credentials are not configured on the server. Set META_CLIENT_ID, META_CLIENT_SECRET and the config ID.',
+  configure_linkedin_credentials:'LinkedIn credentials are not configured on the server.',
+  provider_access_review_required:'This provider needs Meta/LinkedIn App Review before it can be connected.',
+  provider_not_implemented:'This provider has no authorization flow yet.',
+  unknown_provider:'Unknown provider.',
+  invalid_state:'The authorization link was invalid or expired. Start the connection again.',
+  invalid_request:'The authorization response was incomplete. Start the connection again.',
+  session_or_state_invalid:'Your session changed during authorization, or the link was already used. Sign in again, then reconnect in the SAME browser tab.',
+  not_authorized:'You no longer have permission to manage channels in this workspace.',
+  provider_declined:'Authorization was cancelled or denied at the Meta dialog.',
+  token_exchange_failed:'Meta accepted the login but the server could not complete the token exchange. Verify the app secret and that the app is not restricted.',
+  identity_lookup_failed:'Connected to Meta but could not read the authorizing identity. Try again.',
+  asset_discovery_failed:'Meta authorized the app but the Page/Instagram asset could not be read — the permission may require App Review, or (while the app is in Development mode) the account needs a role on the app with the permission granted.',
+  no_assets_shared:'No Facebook Page or Instagram account was shared during login. Re-run the connection and select the asset, or assign it to the app in Business settings, then try again.',
+  persistence_failed:'The account was authorized but could not be saved. Try again; if it persists, contact support with the reference below.',
+  connection_failed:'Connection failed. Please try again.',
+};
 type Card={id:string;title:string;sub:string;status:string};
 const cardFromContent=(c:Content):Card=>({id:c.id,title:c.title,sub:c.source_path?'Imported source':'Manual draft',status:c.status});
 const cardFromPub=(p:Publication):Card=>({id:p.id,title:p.title,sub:p.provider+' · '+p.account_name,status:p.status});
@@ -116,7 +138,8 @@ export default function Dashboard(){
     // One-time mount sync from the URL (client-only, so it must live in an effect, not render).
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if(initial && NAV.some(x=>x[0]===initial))setView(initial as View);
-    const err=new URLSearchParams(window.location.search).get('error');if(err)setError(err.replaceAll('_',' '));
+    const params=new URLSearchParams(window.location.search);
+    const err=params.get('error');if(err){const ref=params.get('ref');setError((OAUTH_ERROR_GUIDANCE[err]??err.replaceAll('_',' '))+(ref?` (ref ${ref})`:''));}
     if(new URLSearchParams(window.location.search).get('connected'))setNotice('Connected accounts synchronized.');
     const sel=new URLSearchParams(window.location.search).get('select');
     if(sel){setSelectTx(sel);setView('channels');}

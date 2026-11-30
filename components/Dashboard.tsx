@@ -237,7 +237,6 @@ export default function Dashboard(){
     {label:'Schedule publication',done:publications.length>0,to:'calendar'}];
   const setupDone=onboard.filter(s=>s.done).length;
   const nextStep=onboard.find(s=>!s.done);
-  const readiness=`${liveChannels.length} channel${liveChannels.length===1?'':'s'} · ${contents.length} record${contents.length===1?'':'s'} · ${publishedP.length} confirmed publication${publishedP.length===1?'':'s'}`;
   // Command palette actions — every entry performs a real operation the current role allows.
   const commands:Command[]=[
     ...NAV.map(([key,label,Icon])=>({id:'nav-'+key,group:'Navigate',label,keywords:'go to view '+key,icon:<Icon size={16} strokeWidth={1.8}/>,run:()=>changeView(key)})),
@@ -252,7 +251,7 @@ export default function Dashboard(){
     ...data.workspaces.filter(w=>w.id!==workspaceId).map(w=>({id:'ws-'+w.id,group:'Workspace',label:'Switch to '+w.name,hint:w.role,keywords:'workspace change '+w.name,icon:<LayoutDashboard size={16}/>,run:()=>setWorkspaceId(w.id)})),
   ];
   return <div className="app-layout">
-    <Atmosphere intensity="workspace"/>
+    <Atmosphere intensity={view==='overview'?'overview':'workspace'}/>
     <header className="topbar"><div className="top-left">
       <button className="menu-btn" aria-label="Open menu" aria-expanded={sidebarOpen} onClick={e=>{e.currentTarget.focus();setSidebarOpen(true);}}><Menu size={22}/></button>
       <span className="top-logo">s2s2s.</span>
@@ -263,11 +262,21 @@ export default function Dashboard(){
       {error&&<div className="alert error" role="alert"><CircleAlert size={18}/>{error}<button onClick={()=>setError('')} aria-label="Dismiss"><X size={16}/></button></div>}
       {notice&&<div className="alert success" role="status"><CheckCircle2 size={18}/>{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss"><X size={16}/></button></div>}
       {view==='overview'&&<>
-        <section className="ws-intro">
-          <div className="ws-intro-main">
+        {/* §08 — Editorial operational hero. The Organic Signal Engine artwork is
+            integrated as a bleeding atmospheric field (not an isolated square); it
+            stays the experimental geometry adapter until canonical masters exist. */}
+        <section className="ws-hero material edge-light">
+          <div className="ws-hero-field" aria-hidden="true"><SignalShape shape={shapeForKey(ws?.id||'s2s2s')} size={320} className="ws-hero-shape"/></div>
+          <div className="ws-hero-main">
             <Label>WORKSPACE / OPERATIONAL HOME</Label>
-            <h2 className="ws-intro-title">{ws?.name}</h2>
-            <p className="ws-intro-context">{readiness}{setupDone<4?` · ${setupDone}/4 setup steps complete`:' · fully provisioned'}</p>
+            <h2 className="ws-hero-title">{ws?.name}</h2>
+            <p className="ws-hero-state">{nextStep?<>Next step · <strong>{nextStep.label}</strong></>:'Fully provisioned — every setup step complete.'}</p>
+            <div className="ws-hero-stats">
+              <span><b>{liveChannels.length}</b> channel{liveChannels.length===1?'':'s'}</span>
+              <span><b>{contents.length}</b> record{contents.length===1?'':'s'}</span>
+              <span><b>{publishedP.length}</b> published</span>
+              <span className={setupDone<4?'warn':''}><b>{setupDone}/4</b> setup</span>
+            </div>
             <div className="ws-intro-cta">
               {nextStep
                 ? <button className="primary small" onClick={()=>nextStep.to==='studio'&&can('content.create')?openComposer():changeView(nextStep.to)}>{nextStep.label}<ArrowRight size={14}/></button>
@@ -275,9 +284,6 @@ export default function Dashboard(){
               <button className="secondary small" onClick={()=>setCmdOpen(true)}><CommandIcon size={14}/> Commands <kbd className="cta-kbd">⌘K</kbd></button>
             </div>
           </div>
-          {/* Overview brand integration point (§08.A). Renders the Organic Signal Engine:
-              canonical master when present, else the labelled experimental geometry adapter. */}
-          <div className="ws-brand-slot" aria-hidden="true"><SignalShape shape={shapeForKey(ws?.id||'s2s2s')} size={78} className="ws-brand-shape"/></div>
         </section>
         {setupDone<4&&<section className="onboard" aria-label="Workspace setup progress">
           {onboard.map((s,i)=><button key={s.label} className={'onboard-step'+(s.done?' done':'')+(s===nextStep?' next':'')} onClick={()=>changeView(s.to)}>
@@ -285,21 +291,32 @@ export default function Dashboard(){
             <span className="onboard-label">{s.label}</span>
           </button>)}
         </section>}
-        <div className="metric-grid">{metrics.map(m=><button className="metric-card" key={m.signal} onClick={()=>changeView(m.to)}><div className="signal-prefix">{m.signal}</div><div className="metric-value">{m.value.toLocaleString()}</div><div className="metric-name">{m.name}</div><div className="metric-detail">{m.detail} <ArrowRight size={11} className="metric-go"/></div></button>)}</div>
+        {/* §10 — Unified signal instrument. Source → Synthesis → Social as one
+            composition with directional links expressing the real pipeline, not
+            three identical dashboard cards. Every count is live state. */}
+        <div className="signal-instrument material edge-light">{metrics.flatMap((m,i)=>[
+          ...(i>0?[<span className="si-link" key={'l'+m.signal} aria-hidden="true"><ArrowRight size={16} strokeWidth={1.6}/></span>]:[]),
+          <button className="si-node" key={m.signal} onClick={()=>changeView(m.to)}>
+            <span className="si-prefix">{m.signal}</span>
+            <span className="si-value">{m.value.toLocaleString()}</span>
+            <span className="si-name">{m.name}</span>
+            <span className="si-detail">{m.detail} <ArrowRight size={11} className="metric-go"/></span>
+          </button>
+        ])}</div>
         <div className="cockpit-grid">
           <section className="panel"><div className="panel-head"><h2>Publication pipeline</h2><button className="text-button" onClick={()=>changeView('calendar')}>Calendar <ArrowRight size={14}/></button></div>
             {pipe.length?<div className="pipeline-stats">{pipe.map(x=><button className="pipe-stat" key={x.s} onClick={()=>changeView('calendar')}><b>{x.n}</b><span className={'pill state-'+x.s}>{x.s.replaceAll('_',' ')}</span></button>)}</div>
-              :<Empty title="No publications yet" body="Approve a draft and schedule it to a connected channel." onAction={()=>changeView('studio')} action="Open studio"/>}</section>
+              :<Empty icon={<Send size={20}/>} title="No publications yet" body="Approve a draft and schedule it to a connected channel." onAction={()=>changeView('studio')} action="Open studio"/>}</section>
           <section className="panel"><div className="panel-head"><h2>Review queue</h2>{drafts.length?<button className="text-button" onClick={()=>changeView('review')}>Review <ArrowRight size={14}/></button>:<span>CLEAR</span>}</div>
             {drafts.length?<><div className="queue-figure">{drafts.length}</div><p className="muted micro" style={{margin:'0 0 14px'}}>awaiting editorial approval</p>{drafts.slice(0,4).map(c=><div className="list-row" key={c.id}><strong>{c.title}</strong><StatePill value={c.status}/></div>)}</>
-              :<Empty title="Review queue is clear" body="Newly ingested or drafted content lands here before scheduling." onAction={()=>changeView('studio')} action="Open studio"/>}</section>
+              :<Empty icon={<ShieldCheck size={20}/>} title="Review queue is clear" body="Newly ingested or drafted content lands here before scheduling." onAction={()=>changeView('studio')} action="Open studio"/>}</section>
           <section className="panel"><div className="panel-head"><h2>Channel health</h2><button className="text-button" onClick={()=>changeView('channels')}>Channels <ArrowRight size={14}/></button></div>
             {liveChannels.length?<>{liveChannels.some(a=>a.status==='needs_reauth')&&<p className="error-text" style={{margin:'0 0 10px'}}>Reauthorization required on {liveChannels.filter(a=>a.status==='needs_reauth').length} channel(s).</p>}{liveChannels.map(a=><div className="connected-row" key={a.id}><div><strong>{a.display_name}</strong><small>{a.provider}{a.expires_at?' · expires '+df(a.expires_at):''}</small></div><StatePill value={a.status}/></div>)}</>
-              :<Empty title="No channels connected" body="Connect a Facebook Page, Instagram or LinkedIn account to publish." onAction={()=>changeView('channels')} action="Connect channels"/>}</section>
+              :<Empty icon={<RadioTower size={20}/>} title="No channels connected" body="Connect a Facebook Page, Instagram or LinkedIn account to publish." onAction={()=>changeView('channels')} action="Connect channels"/>}</section>
         </div>
         <div className="overview-grid"><section className="panel"><div className="panel-head"><h2>Execution log</h2><span>ATTEMPTS · RECEIPTS</span></div>
           {execLog.length?execLog.map(p=><div className="list-row large-row" key={p.id}><div><strong>{p.title}</strong><small>{p.provider} · {p.account_name} · attempt {p.attempt_count??0}{p.failure_code?' · '+p.failure_code:''}</small><small>{p.confirmed_at?'Receipt'+(p.evidence_source?' · '+p.evidence_source:'')+' · '+df(p.confirmed_at):p.next_attempt_at?'Next attempt '+df(p.next_attempt_at):df(p.scheduled_at)}</small>{p.error_message&&<p className="error-text">{p.error_message}</p>}</div><div className="exec-side"><StatePill value={p.status}/>{p.remote_url&&<a className="text-button" href={p.remote_url} target="_blank" rel="noreferrer">Open <ExternalLink size={12}/></a>}</div></div>)
-            :<Empty title="No execution activity yet" body="Once a scheduled publication runs, its attempts and provider receipts appear here." onAction={()=>changeView('calendar')} action="View calendar"/>}</section>
+            :<Empty icon={<Activity size={20}/>} title="No execution activity yet" body="Once a scheduled publication runs, its attempts and provider receipts appear here." onAction={()=>changeView('calendar')} action="View calendar"/>}</section>
           <section className="panel"><div className="panel-head"><h2>Signal activity</h2><span>LAST 7 DAYS</span></div><Chart events={events}/></section></div>
       </>}
       {view==='sources'&&<div className="two-col"><section className="panel"><div className="panel-head"><h2>Folder ingestion</h2><span>S₁ / SOURCE</span></div><p className="lead">Turn local folders of captions, hashtags, and creative assets into traceable drafts.</p><div className="path-box"><FolderInput size={18}/><code>content/inbox/{ws?.slug}/</code></div>
@@ -427,8 +444,10 @@ export default function Dashboard(){
     {cmdOpen&&<CommandPalette open onClose={()=>setCmdOpen(false)} commands={commands}/>}
   </div>;
 }
-function Empty({title,body,onAction,action}:{title:string;body:string;onAction:()=>void;action:string}){
-  return <div className="empty"><Zap size={25}/><h3>{title}</h3><p>{body}</p><button className="secondary small" onClick={onAction}>{action}<ArrowRight size={14}/></button></div>;
+// §12 — Compact contextual empty state. Caller supplies a meaning-specific icon
+// (never the repetitive lightning bolt); falls back only where none is given.
+function Empty({title,body,onAction,action,icon}:{title:string;body:string;onAction:()=>void;action:string;icon?:React.ReactNode}){
+  return <div className="empty"><span className="empty-ico" aria-hidden="true">{icon??<Zap size={20}/>}</span><div className="empty-text"><h3>{title}</h3><p>{body}</p></div><button className="secondary small" onClick={onAction}>{action}<ArrowRight size={14}/></button></div>;
 }
 // Generic (channel-agnostic) rendering of the exact caption+hashtags an editor
 // is approving — the composed artifact, labelled as a preview, never faked metrics.

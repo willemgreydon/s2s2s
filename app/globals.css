@@ -418,3 +418,105 @@ button.metric-card:hover .metric-go{opacity:1}
   .lx-cycle-tab{flex:1;justify-content:center;padding:13px 10px}
   .lx-cycle-arrow{display:none}
 }
+
+/* ══ EXP-05C — Immersive operational home & premium application shell ══
+   Built ONLY on existing primitives: the Atmosphere layer, .material/.edge-light
+   recipes, the Organic Signal Engine. Source-ordered overrides (this file's
+   established pattern). Graphite-neutral canvas; lime stays an accent; operational
+   legibility is never traded for atmosphere. All motion inherits the global
+   prefers-reduced-motion kill-switch; no per-frame JS, no new animation loops. */
+
+/* §07 — Atmosphere actually visible behind authenticated surfaces. The shell
+   chrome and operational surfaces become translucent graphite so the fixed
+   atmosphere field reads through; text colours are unchanged (contrast intact)
+   and content stays the visual priority. Exactly two backdrop-blur layers total
+   (the chrome), never per-panel — the field is a low-frequency gradient that
+   reads through plain alpha, keeping the compositor budget light (§17).
+   Layer isolation: .app-layout is display:block / static (no transform, filter
+   or opacity), so the atmosphere's z-index:-1 is never trapped by an ancestor
+   stacking context; the sticky chrome are siblings that paint above it. */
+.atmo-workspace{--atmo:.5}
+.atmo-overview{--atmo:.64}
+.topbar{background:rgba(14,15,17,.68);backdrop-filter:blur(16px) saturate(1.1);-webkit-backdrop-filter:blur(16px) saturate(1.1);border-bottom:1px solid var(--hair-soft)}
+.nav-bar{background:rgba(18,19,22,.58);backdrop-filter:blur(16px) saturate(1.1);-webkit-backdrop-filter:blur(16px) saturate(1.1);border-bottom:1px solid var(--hairline)}
+@supports not (backdrop-filter:blur(1px)){.topbar{background:var(--ink)}.nav-bar{background:#141518}}
+.content-area{position:relative}
+/* Translucent operational surfaces — the field reads behind the grid, no blur. */
+.app-layout .panel,.signal-instrument,.ws-hero{background:rgba(22,23,26,.72)}
+
+/* §06 — Precise active-nav indicator: a tinted plane + inset lime rail rather
+   than a flat fill, so the nav reads as a distinct plane and the active state is
+   non-colour-dependent (tint + rail + aria-current). No overflow clipping. */
+.nav-tab.active{background:rgba(213,250,121,.13);color:var(--paper);font-weight:650;box-shadow:inset 0 -2px 0 var(--acid)}
+.nav-tab.active em{background:#243220;color:var(--acid)}
+
+/* §08 — Editorial operational hero. Substantial composition: workspace identity,
+   live operational state, the most-relevant next action, refined status
+   typography, and the Organic Signal Engine integrated as a bleeding atmospheric
+   field (not an isolated square). Copy sits above the artwork via DOM order. */
+.ws-hero{position:relative;overflow:hidden;border-radius:16px;padding:clamp(24px,3vw,40px);margin-bottom:13px;min-height:196px;display:flex;align-items:center}
+.ws-hero-main{position:relative;max-width:640px;min-width:0}
+.ws-hero-title{font-family:"Space Grotesk",Arial,sans-serif;font-size:clamp(26px,3.4vw,42px);letter-spacing:-.045em;line-height:1.02;margin:12px 0 9px}
+.ws-hero-state{color:var(--muted);font-size:14px;margin:0 0 17px}
+.ws-hero-state strong{color:var(--paper);font-weight:600}
+.ws-hero-stats{display:flex;flex-wrap:wrap;gap:9px 26px;margin:0 0 19px}
+.ws-hero-stats span{display:flex;align-items:baseline;gap:7px;font:11px/1 "IBM Plex Mono",monospace;letter-spacing:.07em;text-transform:uppercase;color:var(--muted2)}
+.ws-hero-stats b{font:680 22px "Space Grotesk",Arial,sans-serif;letter-spacing:-.03em;color:var(--paper)}
+.ws-hero-stats .warn b{color:var(--acid)}
+/* Integrated organic field — large, bleeding to the right, behind the copy; an
+   atmospheric glow ties it to the canvas. Experimental geometry, decorative. */
+.ws-hero-field{position:absolute;right:-34px;top:50%;transform:translateY(-50%);width:330px;height:330px;pointer-events:none;
+  -webkit-mask-image:radial-gradient(62% 60% at 62% 50%,#000 52%,transparent);mask-image:radial-gradient(62% 60% at 62% 50%,#000 52%,transparent)}
+.ws-hero-field::before{content:'';position:absolute;inset:-18%;background:radial-gradient(44% 42% at 58% 48%,rgba(213,250,121,.17),transparent 66%);filter:blur(10px)}
+.ws-hero-shape{opacity:.92;filter:drop-shadow(0 14px 42px rgba(0,0,0,.5))}
+
+/* §10 — Unified signal instrument: Source → Synthesis → Social as one surface,
+   directional links expressing the real pipeline, every count live. */
+.signal-instrument{display:flex;align-items:stretch;gap:0;border-radius:14px;padding:6px;margin-bottom:13px;overflow:hidden}
+.si-node{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:17px 20px;border:0;background:transparent;color:inherit;text-align:left;border-radius:10px;transition:background var(--dur),transform var(--dur-fast)}
+.si-node:hover{background:rgba(213,250,121,.06)}
+.si-node:active{transform:translateY(1px)}
+.si-prefix{font-size:15px;color:var(--acid)}
+.si-value{font:680 clamp(30px,3.4vw,42px)/1 "Space Grotesk",Arial,sans-serif;letter-spacing:-.05em;color:var(--paper);margin:2px 0}
+.si-name{font-size:13px;color:var(--paper);margin-top:4px}
+.si-detail{font-size:11px;color:var(--muted2);display:flex;align-items:center;gap:5px}
+.si-node:hover .metric-go{opacity:1}
+.si-link{display:flex;align-items:center;align-self:center;flex-shrink:0;color:#4b5440}
+
+/* §12 — Compact contextual empty state: a horizontal icon · copy · action row,
+   not a tall centred lightning illustration. The icon is meaning-specific. */
+.empty{display:flex;align-items:center;gap:15px;text-align:left;padding:18px 16px;color:var(--muted)}
+.empty-ico{flex-shrink:0;height:40px;width:40px;display:grid;place-items:center;border-radius:11px;border:1px solid var(--hairline);background:var(--l1);color:var(--acid-dim)}
+.empty-ico svg{margin:0;color:inherit}
+.empty-text{min-width:0;flex:1}
+.empty h3{color:var(--paper);margin:0 0 3px;font-size:14px}
+.empty p{font-size:12px;max-width:none;margin:0;color:var(--muted)}
+.empty>.secondary{flex-shrink:0;margin-left:auto}
+
+/* Responsive (§16) — hero artwork recedes to a peripheral glow, instrument stacks
+   into a vertical pipeline, empty states wrap their action. No horizontal overflow. */
+@media(max-width:760px){
+  .ws-hero-field{opacity:.42;width:250px;height:250px;right:-96px}
+  .ws-hero{min-height:0}
+  .empty{flex-wrap:wrap}.empty>.secondary{margin-left:55px}
+}
+@media(max-width:650px){
+  .signal-instrument{flex-direction:column;gap:2px;padding:8px}
+  .si-node{flex-direction:row;align-items:baseline;flex-wrap:wrap;gap:4px 12px;width:100%;padding:13px 12px}
+  .si-value{font-size:30px;order:-1}
+  .si-link{transform:rotate(90deg);margin:-2px 0}
+  .ws-hero-stats{gap:8px 18px}.ws-hero-stats b{font-size:19px}
+}
+@media(max-width:430px){.ws-hero-field{display:none}}
+
+/* §20 refinement — overview atmosphere made reliably perceptible (fixed, restrained
+   alphas, not --atmo-scaled, so depth is guaranteed without going neon), and the
+   integrated hero artwork calmed so it reads as part of the composition, not a
+   spotlight. Canvas stays graphite; the field is peripheral, content stays primary. */
+.atmosphere.atmo-overview::before{background:
+  radial-gradient(46% 42% at 13% 7%,rgba(170,200,96,.13),transparent 68%),
+  radial-gradient(40% 34% at 90% 11%,rgba(120,150,210,.10),transparent 72%),
+  radial-gradient(60% 52% at 84% 105%,rgba(170,200,96,.085),transparent 74%),
+  radial-gradient(92% 72% at 50% 122%,#0a0b0d,transparent 72%)}
+.ws-hero-field::before{background:radial-gradient(44% 42% at 58% 48%,rgba(213,250,121,.12),transparent 66%)}
+.ws-hero-shape{opacity:.82}

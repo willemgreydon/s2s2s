@@ -46,6 +46,21 @@ test('a11y: overview, studio, composer', async ({ page }) => {
     'composer');
 });
 
+test('a11y: public landing + lifecycle keyboard (EXP-05B §17)', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' }); // stable, non-animating state for the scan (§5)
+  await page.goto('/'); // public landing — no login / DB needed
+  await expect(page.getByRole('heading', { level: 1, name: /Everything/ })).toBeVisible();
+  await expectNoSeriousViolations(await new AxeBuilder({ page }).withTags(TAGS).analyze(), 'public landing');
+
+  // Interactive S1/S2/S3 lifecycle: roving-tabindex tablist, arrow-key selection.
+  const tablist = page.getByRole('tablist', { name: 'The signal lifecycle' });
+  await expect(tablist).toBeVisible();
+  await page.getByRole('tab', { name: /Source/ }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('tab', { name: /Synthesis/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tabpanel', { name: /Synthesis/ })).toBeVisible();
+});
+
 test('a11y: workspace switcher and command palette', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' }); // stable, non-animating state for the scan (§5)
   await login(page);

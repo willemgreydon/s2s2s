@@ -12,11 +12,13 @@ export default function PublicPage({ children, atmosphere = 'reading' }: { child
     <div className="public-shell">
       <Atmosphere intensity={atmosphere} />
       <header className="public-head">
-        <Link href="/" className="wordmark" aria-label="s2s2s — home">s2s2s<span>.</span></Link>
-        <nav className="public-head-nav" aria-label="Primary">
-          <Link href="/support">Support</Link>
-          <Link href="/login" className="primary small">Sign in</Link>
-        </nav>
+        <div className="public-nav material floating edge-light">
+          <Link href="/" className="wordmark" aria-label="s2s2s — home">s2s2s<span>.</span></Link>
+          <nav className="public-head-nav" aria-label="Primary">
+            <Link href="/support">Support</Link>
+            <Link href="/login" className="primary small">Sign in</Link>
+          </nav>
+        </div>
       </header>
       <main className="public-main">{children}</main>
       <footer className="public-foot">

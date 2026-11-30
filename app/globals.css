@@ -58,7 +58,11 @@
 @media(max-width:650px){.topbar{padding:0 14px;gap:10px}.topbar .top-left{gap:10px}.topbar .top-actions{flex-shrink:0}.topbar .workspace-select{min-width:0;max-width:none}.top-actions .primary .btn-label{display:none}.top-actions .primary.small{padding:8px 10px}}
 /* ── Public surface (landing + privacy/terms/data-deletion/support) ───────── */
 .public-shell{min-height:100vh;display:flex;flex-direction:column}
-.public-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px clamp(20px,5vw,72px);border-bottom:1px solid #222820;position:sticky;top:0;background:rgba(16,18,16,.92);backdrop-filter:blur(8px);z-index:10}
+/* Floating graphite nav (EXP-05B §11): a centered pill on the shared material
+   recipe; sticky with safe-area top inset; solid-background fallback where
+   backdrop-filter is unsupported (handled by .material.floating @supports). */
+.public-head{position:sticky;top:calc(14px + env(safe-area-inset-top));z-index:10;padding:0 clamp(14px,5vw,72px);margin-top:14px;display:flex;justify-content:center;pointer-events:none}
+.public-nav{pointer-events:auto;width:min(100%,1080px);display:flex;align-items:center;justify-content:space-between;gap:16px;padding:11px 14px 11px 20px;border-radius:16px}
 .public-head-nav{display:flex;align-items:center;gap:18px;font-size:13px;color:var(--muted)}
 .public-head-nav a:hover{color:var(--paper)}
 .public-main{flex:1;width:100%;max-width:1080px;margin:0 auto;padding:clamp(40px,7vw,92px) clamp(20px,5vw,72px)}
@@ -321,3 +325,96 @@ button.metric-card:hover .metric-go{opacity:1}
 /* Static fallback (Reduced/Off motion): fixed spotlight, no listener/transition. */
 .atmosphere[data-static] .atmo-spot{transition:none;will-change:auto;transform:translate3d(calc(62vw - 45vmax),calc(34vh - 45vmax),0)}
 @media(prefers-reduced-motion:reduce){.atmo-spot{transition:none!important}}
+
+/* ── EXP-05B — Flagship public landing. Reuses the atmosphere, .material,
+   .edge-light recipes and the Organic Signal Engine; adds only landing-scoped
+   composition. Static-first (SSR), progressively enhanced, reduced-motion safe. ── */
+.public-nav .wordmark{font-size:24px}
+/* Scroll-entrance (JS-armed only; readable with no JS / reduced motion). */
+.lx-reveal[data-reveal]{opacity:0;transform:translateY(22px)}
+.lx-reveal[data-reveal][data-visible]{opacity:1;transform:none;transition:opacity .7s var(--ease),transform .7s var(--ease)}
+@media(prefers-reduced-motion:reduce){.lx-reveal[data-reveal]{opacity:1!important;transform:none!important}}
+
+/* 01 — Hero: strong asymmetric composition, headline as the expressive element. */
+.lx-hero{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);align-items:center;gap:clamp(24px,4vw,56px);min-height:min(78vh,760px);padding-top:clamp(12px,4vw,40px)}
+.lx-hero-copy{max-width:640px}
+.lx-headline{font-size:clamp(46px,8.6vw,118px);line-height:.95;letter-spacing:-.045em;font-weight:680;margin:20px 0 22px}
+.lx-headline em{font-style:normal;color:var(--acid)}
+.lx-lead{font-size:clamp(16px,1.5vw,20px);line-height:1.5;color:#dce3d8;max-width:30em;margin-bottom:12px}
+.lx-access{font-size:14px;max-width:34em;margin-bottom:0}
+.lx-cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:28px}
+.lx-cta .primary,.lx-cta .secondary{padding:13px 20px;min-height:46px;font-size:14px}
+.lx-annot{list-style:none;display:flex;gap:18px;flex-wrap:wrap;margin:30px 0 0;padding:0;font:10px "IBM Plex Mono",monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--muted2)}
+.lx-annot li{display:flex;align-items:center;gap:18px}
+.lx-annot li:not(:last-child)::after{content:'';width:4px;height:4px;border-radius:50%;background:#3c4935}
+/* Hero artwork — authored filament field over offset organic silhouettes. */
+.lx-hero-stage{position:relative;min-width:0;align-self:stretch;display:flex;align-items:center;justify-content:center}
+.hero-art{position:relative;width:100%;aspect-ratio:1/.9;max-width:560px}
+.hero-art-glow{position:absolute;inset:-18% -10% -10% -4%;background:radial-gradient(52% 46% at 60% 46%,rgba(213,250,121,.12),transparent 68%);filter:blur(8px);pointer-events:none}
+.hero-art-sils{position:absolute;inset:0;pointer-events:none}
+/* Faint peripheral silhouettes — depth only, never the subject (filaments are). */
+.hero-sil{position:absolute;filter:blur(3px) saturate(.6)}
+.hero-sil-a{top:-6%;left:-8%;opacity:.16}
+.hero-sil-b{right:-10%;bottom:-4%;opacity:.12}
+.hero-filaments{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+/* Slow ambient drift; the global prefers-reduced-motion kill-switch disables it. */
+.hero-fil-group{transform-origin:50% 52%;will-change:transform;animation:lx-fil-drift 16s var(--ease) infinite}
+@keyframes lx-fil-drift{0%,100%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(0,-6px,0) scale(1.012)}}
+
+/* Sections + editorial heads. */
+.lx-sec{margin-top:clamp(64px,10vw,128px)}
+.lx-sec-head{max-width:720px}
+.lx-sec-head .overline{display:block;margin-bottom:14px}
+.lx-sec-head h2{font-size:clamp(26px,3.4vw,40px);letter-spacing:-.035em;line-height:1.08;margin-bottom:14px}
+.lx-sec-sub{color:var(--muted);font-size:clamp(14px,1.3vw,16px);max-width:40em;margin:0}
+
+/* 02 — Lifecycle tablist. */
+.lx-cycle{margin-top:34px}
+.lx-cycle-tabs{display:flex;gap:10px;flex-wrap:wrap}
+.lx-cycle-tab{position:relative;display:flex;align-items:center;gap:12px;padding:15px 18px;border:1px solid var(--line);border-radius:14px;background:var(--l2);color:var(--muted);transition:border-color var(--dur),color var(--dur),background var(--dur)}
+.lx-cycle-tab:hover{color:var(--paper);border-color:#3a4038}
+.lx-cycle-tab.on{color:var(--paper);border-color:var(--acid);background:#1a2015}
+.lx-cycle-tag{font:650 13px "IBM Plex Mono",monospace;color:var(--acid)}
+.lx-cycle-name{font-size:15px;font-weight:600;letter-spacing:-.01em}
+.lx-cycle-arrow{color:var(--muted2);margin-left:4px}
+.lx-cycle-body{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:clamp(20px,3vw,44px);align-items:center;margin-top:26px;border-top:1px solid var(--hairline);padding-top:30px}
+.lx-cycle-stage{display:flex;align-items:center;justify-content:center}
+.lx-cycle-art{opacity:.9}
+.lx-cycle-panel .overline{display:block;margin-bottom:12px;color:var(--acid-dim)}
+.lx-cycle-panel p{font-size:clamp(16px,1.6vw,20px);line-height:1.55;color:#dce3d8;margin:0;max-width:34em}
+
+/* 03–05 — Editorial capability grid (deliberate asymmetry via per-item --cols). */
+.lx-cap-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:14px;margin-top:34px;grid-auto-flow:dense}
+.lx-cap{grid-column:span var(--cols);padding:24px;display:flex;flex-direction:column;overflow:hidden}
+.lx-cap-feature{padding:28px}
+.lx-cap-n{font:11px "IBM Plex Mono",monospace;letter-spacing:.14em;color:var(--acid-dim);margin-bottom:14px}
+.lx-cap h3{font-size:clamp(16px,1.6vw,20px);letter-spacing:-.02em;margin-bottom:10px;color:var(--paper)}
+.lx-cap-feature h3{font-size:clamp(19px,2vw,26px)}
+.lx-cap p{color:var(--muted);font-size:13.5px;line-height:1.62;margin:0}
+.lx-cap-feature p{font-size:15px;color:#c5cec1}
+
+/* 06 — Trust. */
+.lx-sec-trust .lx-trust-copy{color:#c5cec1;font-size:clamp(15px,1.6vw,19px);line-height:1.65;max-width:46em;margin:22px 0 0}
+.lx-sec-trust a{color:var(--acid);text-decoration:underline;text-underline-offset:3px}
+
+/* Responsive — stack hero, soften artwork, reflow grids; no overflow/obstruction. */
+@media(max-width:900px){
+  .lx-hero{grid-template-columns:1fr;min-height:0;gap:8px}
+  .lx-hero-stage{order:-1;max-width:420px;margin:0 auto 4px}
+  .hero-art{aspect-ratio:1/.72}
+  .lx-cap-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .lx-cap{grid-column:span 2}
+  .lx-cap-feature{grid-column:span 4}
+  .lx-cycle-body{grid-template-columns:1fr;gap:20px}
+  .lx-cycle-stage{max-width:240px}
+  .hero-art-glow{opacity:.65}
+}
+@media(max-width:560px){
+  .lx-headline{font-size:clamp(40px,13vw,60px)}
+  .lx-cta{flex-direction:column;align-items:stretch}
+  .lx-cta .primary,.lx-cta .secondary{width:100%}
+  .lx-cap-grid{grid-template-columns:1fr;gap:12px}
+  .lx-cap,.lx-cap-feature{grid-column:1/-1;padding:20px}
+  .lx-cycle-tab{flex:1;justify-content:center;padding:13px 10px}
+  .lx-cycle-arrow{display:none}
+}

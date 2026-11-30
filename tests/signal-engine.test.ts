@@ -4,7 +4,9 @@ import {
   SIGNAL_SHAPES, MASTER_SIZE, masterPath, shapeForKey, validateManifest,
   CANONICAL_ASSETS_PRESENT, CANONICAL_ASSET_STATUS,
 } from '../components/brand/signal-engine/manifest';
-import { resolveMotion, isMotionMode } from '../components/brand/signal-engine/motion';
+import {
+  resolveMotion, isMotionMode, MOTION_MODES, MOTION_STORAGE_KEY, DEFAULT_MOTION_MODE,
+} from '../components/brand/signal-engine/motion';
 
 // Manifest validation (EXP-04 §04) — the canonical asset contract.
 test('manifest has exactly 20 shapes with unique, well-formed ids', () => {
@@ -61,4 +63,32 @@ test('isMotionMode guards unknown values', () => {
   assert.ok(isMotionMode('system'));
   assert.ok(!isMotionMode('spin'));
   assert.ok(!isMotionMode(null));
+});
+
+// Persistence contract (M06.03 §04). The hook round-trips the chosen mode through
+// localStorage under MOTION_STORAGE_KEY and validates it with isMotionMode on reload.
+// These lock the pure half of "persistence after reload" without a browser.
+test('every mode survives a storage round-trip (persist → reload)', () => {
+  for (const m of MOTION_MODES) {
+    const stored = JSON.parse(JSON.stringify(m)); // simulate localStorage string round-trip
+    assert.ok(isMotionMode(stored), `${m} must be re-accepted after reload`);
+  }
+});
+
+test('a legacy/corrupt stored value is rejected, so reload keeps the default', () => {
+  for (const bad of ['', 'reduce', 'none', 'true', '{}']) assert.ok(!isMotionMode(bad));
+  // The fallback the hook keeps when storage is unusable is a real, static-safe mode.
+  assert.ok(isMotionMode(DEFAULT_MOTION_MODE));
+  assert.equal(DEFAULT_MOTION_MODE, 'system');
+});
+
+test('storage key is stable and namespaced (renaming silently drops saved prefs)', () => {
+  assert.equal(MOTION_STORAGE_KEY, 's2s-motion');
+});
+
+test('explicit full overrides an OS reduced-motion signal (immediate application)', () => {
+  // A user who picks Full gets motion even when the OS asks to reduce it.
+  assert.deepEqual(resolveMotion('full', true), { animate: true, parallax: true });
+  // ...and Off/Reduced stay static regardless of the OS signal (static fallback).
+  assert.deepEqual(resolveMotion('off', false), { animate: false, parallax: false });
 });

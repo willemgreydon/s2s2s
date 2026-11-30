@@ -1,5 +1,38 @@
 # Authentication Root-Cause Analysis (M03)
 
+## VERIFIED 2026-11-29 (production + DB probed, read-only)
+
+**Confirmed root cause = H3: the production runtime cannot reach the database.**
+`GET https://s2s2s.mitterbergerlab.at/api/health` → **503 `{"status":"degraded",
+"database":"unavailable"}`**. Every DB-touching request (including login) therefore
+throws → login returns **500**, and the client `LoginForm` historically relabeled
+any non-OK response as "Invalid credentials" — which is why the operator saw a
+credentials error for an infrastructure failure. Cause: Vercel **production env is
+not correctly configured** (`DATABASE_URL` missing/wrong; also set `ENCRYPTION_KEY`,
+`APP_URL=https://s2s2s.mitterbergerlab.at`, `SESSION_COOKIE_SECURE=true`,
+`PUBLISHING_ENABLED` unset/false), or the deployment is not wired to the prod DB.
+The correct values already exist in local `.env.local` (its `DATABASE_URL` points to
+the Neon **production** branch pooler and works locally).
+
+**H2 is RESOLVED, not the cause.** Neon project `lingering-wave-65234277`, branch
+`production` (`br-dry-block`, default/primary, endpoint `ep-soft-surf-bhiqoig0` —
+the one in `.env.local`) contains `claus.nisslmueller@gmail.com`: **status `active`,
+scrypt hash present, created 2026-11-29 09:58 UTC**. The separate non-default `test`
+branch (`br-bitter-cherry`, `ep-shy-shadow`) holds 15 synthetic `@t.example`
+integration accounts and **no owner** — no split-brain between local CLI and the
+default branch. So once Vercel reaches the production branch, the owner can sign in
+(with the password set at provisioning, or after `npm run admin -- recover`).
+
+**Fix shipped in code (symptom mask only, NOT the incident fix):** `LoginForm` now
+distinguishes 401 (generic "Invalid email or password.", still enumeration-resistant)
+from 429 (throttled) from 5xx ("Sign-in is temporarily unavailable.") from a network
+throw ("Could not reach the server."). Deploying this does **not** restore login —
+the operator must fix Vercel env + redeploy first.
+
+Original pre-probe analysis (hypotheses H1–H5) retained below for reference.
+
+---
+
 Date: 2026-11-28 · Status: **hypotheses ranked from code evidence; production NOT
 probed** (live production checks require owner approval). The owner's hypothesis
 ("initial users not provisioned") is plausible but is **not** the only, nor the

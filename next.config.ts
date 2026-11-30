@@ -43,6 +43,11 @@ const VERCEL_ALIAS_HOST = 's2s2s.vercel.app';
 const nextConfig: NextConfig = {
   serverExternalPackages: ['pg'],
   poweredByHeader: false,
+  // Isolated build output for the e2e harness ONLY (set by tests/e2e/fixtures.ts).
+  // Lets a production preview (`next build && next start`) coexist with a running
+  // `next dev` that owns `.next`, sidestepping the Next dev-server singleton
+  // without killing the developer's server. Unset in normal dev/build → '.next'.
+  distDir: process.env.NEXT_E2E_DIST_DIR || '.next',
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
   },

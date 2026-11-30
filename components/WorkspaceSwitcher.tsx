@@ -49,10 +49,12 @@ export function WorkspaceSwitcher({ workspaces, activeId, onSelect, className = 
         className={('ws-trigger ' + className).trim()}
         aria-haspopup="listbox"
         aria-expanded={open}
-        aria-label={`Current workspace: ${active?.name ?? 'none'}. Switch workspace`}
+        aria-label={`${active?.name ?? 'none'}. Current workspace: switch`}
         onClick={() => setOpen(o => !o)}
       >
-        <span className="ws-emblem" aria-hidden="true">{emblem(active?.name ?? 'S')}</span>
+        {/* Emblem initial via a pseudo-element (data-emblem → ::before) so it is not a
+            DOM text node — avoids a false label-content-name-mismatch on the decorative mark. */}
+        <span className="ws-emblem" data-emblem={emblem(active?.name ?? 'S')} aria-hidden="true" />
         <span className="ws-name">{active?.name ?? 'Select workspace'}</span>
         <ChevronDown size={14} className="ws-caret" aria-hidden="true" />
       </button>
@@ -77,7 +79,7 @@ export function WorkspaceSwitcher({ workspaces, activeId, onSelect, className = 
                 className={'ws-option' + (selected ? ' selected' : '')}
                 onClick={() => choose(w.id)}
               >
-                <span className="ws-emblem" aria-hidden="true">{emblem(w.name)}</span>
+                <span className="ws-emblem" data-emblem={emblem(w.name)} aria-hidden="true" />
                 <span className="ws-option-text">
                   <span className="ws-option-name">{w.name}</span>
                   {w.role && <span className="ws-option-role">{w.role}</span>}

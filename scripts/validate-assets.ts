@@ -12,6 +12,19 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { SIGNAL_SHAPES, MASTER_SIZE, PUBLIC_DIR } from '../components/brand/signal-engine/manifest';
 
+// Reject SVGs that could execute or phone home when rendered (scripts, inline
+// event handlers, external/remote refs, entities). img-loaded SVGs are already
+// script-inert, but we fail-closed so an unsafe asset can never be promoted.
+const UNSAFE_SVG = /<script|<foreignObject|<!ENTITY|\son[a-z]+\s*=|(?:xlink:)?href\s*=\s*["']?\s*(?:https?:|\/\/|javascript:)/i;
+function checkSvg(file: string): string | null {
+  if (!existsSync(file)) return 'svg missing';
+  const txt = readFileSync(file, 'utf8');
+  if (!/<svg[\s>]/i.test(txt)) return 'svg unparseable (no <svg>)';
+  if (!/viewBox\s*=/i.test(txt)) return 'svg missing viewBox';
+  if (UNSAFE_SVG.test(txt)) return 'svg unsafe (script/handler/external ref)';
+  return null;
+}
+
 const ROOT = join(import.meta.dirname, '..');
 const PUBLIC_ROOT = join(ROOT, 'public', PUBLIC_DIR.replace(/^\//, ''));
 const OUT = join(ROOT, 'components/brand/signal-engine/assets.generated.ts');
@@ -27,8 +40,10 @@ async function check(id: string): Promise<ShapeStatus> {
     if (meta.format !== 'png') return { id, ok: false, note: `not png (${meta.format})`, sha256: null };
     if (meta.width !== MASTER_SIZE || meta.height !== MASTER_SIZE)
       return { id, ok: false, note: `wrong size ${meta.width}×${meta.height}`, sha256: null };
+    const svgProblem = checkSvg(join(PUBLIC_ROOT, `${id}.svg`));
+    if (svgProblem) return { id, ok: false, note: svgProblem, sha256: null };
     const sha256 = createHash('sha256').update(bytes).digest('hex');
-    return { id, ok: true, note: `${meta.width}×${meta.height} png${meta.hasAlpha ? ' alpha' : ''}`, sha256 };
+    return { id, ok: true, note: `${meta.width}×${meta.height} png${meta.hasAlpha ? ' alpha' : ''} + svg`, sha256 };
   } catch (e) {
     return { id, ok: false, note: `unreadable (${e instanceof Error ? e.message : e})`, sha256: null };
   }

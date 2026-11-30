@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import Atmosphere, { type AtmosphereIntensity } from './Atmosphere';
+import { MotionPreference } from './brand/signal-engine';
 
 /**
  * Shared chrome for the unauthenticated public surface (landing + legal/support).
@@ -30,6 +31,7 @@ export default function PublicPage({ children, atmosphere = 'reading' }: { child
           <Link href="/imprint">Imprint</Link>
           <Link href="/support">Support</Link>
         </nav>
+        <MotionPreference />
         <small className="muted">A Mitterberger:Lab product · Private / restricted access</small>
       </footer>
     </div>

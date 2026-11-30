@@ -24,7 +24,7 @@ test('canonical availability is build-validated and internally consistent', () =
 });
 
 test('validateManifest catches structural defects', () => {
-  const bad = [{ id: 'nope', label: '', master: 'x.jpg', semantic: 'bogus' as never }];
+  const bad = [{ id: 'nope', label: '', master: 'x.jpg', svg: 'x.png', semantic: 'bogus' as never }];
   const errs = validateManifest(bad);
   assert.ok(errs.length >= 3, `expected multiple errors, got ${errs.length}`);
 });

@@ -4,3 +4,4 @@ export * from './motion';
 export { useMotionPreference } from './useMotionPreference';
 export { usePointerField } from './usePointerField';
 export { SignalShape } from './SignalShape';
+export { MotionPreference } from './MotionPreference';

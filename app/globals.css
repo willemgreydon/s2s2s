@@ -119,6 +119,11 @@
 .public-foot nav{display:flex;gap:18px;flex-wrap:wrap}
 .public-foot nav a:hover{color:var(--paper)}
 .public-foot small{margin-left:auto}
+.motion-pref{display:flex;align-items:center;gap:12px;border:0;margin:0;padding:0}
+.motion-pref legend{padding:0;color:var(--muted2);text-transform:uppercase;letter-spacing:.08em;font-size:11px}
+.motion-pref label{display:inline-flex;align-items:center;gap:5px;cursor:pointer;color:var(--muted2)}
+.motion-pref input{accent-color:var(--signal,#d4f96a);margin:0}
+.motion-pref label:hover{color:var(--paper)}
 @media(max-width:700px){.signal-steps{grid-template-columns:1fr}.public-foot small{margin-left:0;width:100%}}
 /* ── EXP-02/03 Phase 2 — floating primitives · workspace switcher · command palette ──
    Semantic motion (§09): compositor-friendly opacity/transform only; globally

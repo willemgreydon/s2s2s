@@ -20,6 +20,8 @@ export type SignalShapeMeta = {
   label: string;
   /** Expected master filename: 1280×1280 PNG, transparent background. */
   master: string;
+  /** Matching vector filename: preferred runtime source, PNG master is the fallback. */
+  svg: string;
   /**
    * Provisional lifecycle association. This mapping is a documented design
    * decision (docs/implementation/DECISIONS.md, EXP-04) — a development
@@ -57,12 +59,16 @@ export const SIGNAL_SHAPES: SignalShapeMeta[] = Array.from({ length: 20 }, (_, i
     id,
     label: `Organic Signal ${n}`,
     master: `${id}-${MASTER_SIZE}.png`,
+    svg: `${id}.svg`,
     semantic: SIGNAL_SEMANTICS[i % 3] as SignalSemantic, // source / synthesis / social
   };
 });
 
 /** Public URL of a shape's canonical master (valid only once present). */
 export const masterPath = (id: string): string => `${PUBLIC_DIR}/${id}-${MASTER_SIZE}.png`;
+
+/** Public URL of a shape's canonical vector (preferred runtime source). */
+export const svgPath = (id: string): string => `${PUBLIC_DIR}/${id}.svg`;
 
 /** First shape matching a semantic (stable pick for a given lifecycle slot). */
 export const shapeForSemantic = (semantic: SignalSemantic): SignalShapeMeta =>
@@ -85,6 +91,7 @@ export function validateManifest(shapes: SignalShapeMeta[] = SIGNAL_SHAPES): str
     ids.add(s.id);
     if (!/^s2s-signal-\d{2}$/.test(s.id)) errors.push(`invalid id format: ${s.id}`);
     if (s.master !== `${s.id}-${MASTER_SIZE}.png`) errors.push(`${s.id}: master filename mismatch (${s.master})`);
+    if (s.svg !== `${s.id}.svg`) errors.push(`${s.id}: svg filename mismatch (${s.svg})`);
     if (!SIGNAL_SEMANTICS.includes(s.semantic)) errors.push(`${s.id}: invalid semantic ${s.semantic}`);
     if (!s.label.trim()) errors.push(`${s.id}: empty label`);
   }

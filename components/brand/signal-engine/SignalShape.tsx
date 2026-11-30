@@ -1,6 +1,6 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { CANONICAL_ASSETS_PRESENT, masterPath, type SignalSemantic, type SignalShapeMeta } from './manifest';
+import { CANONICAL_ASSETS_PRESENT, masterPath, svgPath, type SignalSemantic, type SignalShapeMeta } from './manifest';
 import { useMotionPreference } from './useMotionPreference';
 import { usePointerField } from './usePointerField';
 
@@ -66,8 +66,10 @@ export function SignalShape({ shape, size = 320, className = '', canonical = CAN
   { shape: SignalShapeMeta; size?: number; className?: string; canonical?: boolean }) {
   const { motion } = useMotionPreference();
   const ref = usePointerField(motion.parallax);
-  const [failed, setFailed] = useState(false);
-  const showMaster = canonical && !failed;
+  // Preferred source is the crisp vector; on load error step down svg → png → geometry.
+  const [stage, setStage] = useState<0 | 1 | 2>(0);
+  const showMaster = canonical && stage < 2;
+  const src = stage === 0 ? svgPath(shape.id) : masterPath(shape.id);
   return (
     <div
       ref={ref}
@@ -77,9 +79,9 @@ export function SignalShape({ shape, size = 320, className = '', canonical = CAN
       style={{ width: size, height: size }}
     >
       {showMaster ? (
-        // eslint-disable-next-line @next/next/no-img-element -- fixed decorative transparent PNG from /public; next/image adds no benefit here
-        <img className="signal-shape-img" src={masterPath(shape.id)} alt="" width={size} height={size}
-          loading="lazy" draggable={false} onError={() => setFailed(true)} />
+        // eslint-disable-next-line @next/next/no-img-element -- fixed decorative transparent asset from /public; next/image adds no benefit here
+        <img className="signal-shape-img" src={src} alt="" width={size} height={size}
+          loading="lazy" draggable={false} onError={() => setStage((s) => (s + 1) as 0 | 1 | 2)} />
       ) : (
         <ExperimentalGeometry shape={shape} />
       )}

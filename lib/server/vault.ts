@@ -88,6 +88,35 @@ export function envelopeKid(envelope: string): string | null {
 }
 
 /**
+ * Validate the full vault configuration at process startup. Call from loadServerEnv()
+ * before any credential operations. Throws a non-secret diagnostic on misconfiguration
+ * (CV-03). Never includes key material in error messages.
+ */
+export function validateVaultConfig(): void {
+  const { kid: activeKid } = activeKey(); // throws if ENCRYPTION_KEY invalid or missing
+  if (!process.env.ENCRYPTION_KEYS_PREVIOUS) return; // absent = no historical keys = valid
+  let previous: unknown;
+  try {
+    previous = JSON.parse(process.env.ENCRYPTION_KEYS_PREVIOUS);
+  } catch {
+    throw new Error('ENCRYPTION_KEYS_PREVIOUS must be valid JSON (expected { "kid": "64hex", … })');
+  }
+  if (typeof previous !== 'object' || previous === null || Array.isArray(previous))
+    throw new Error('ENCRYPTION_KEYS_PREVIOUS must be a JSON object { kid: hex }, not an array or primitive');
+  const seen = new Set<string>();
+  for (const [kid, hex] of Object.entries(previous as Record<string, unknown>)) {
+    if (!kid)
+      throw new Error('ENCRYPTION_KEYS_PREVIOUS: key identifiers must be non-empty strings');
+    if (kid === activeKid)
+      throw new Error(`ENCRYPTION_KEYS_PREVIOUS: key id "${kid}" conflicts with the active ENCRYPTION_KEY_ID — historical keys must have distinct ids`);
+    if (seen.has(kid))
+      throw new Error(`ENCRYPTION_KEYS_PREVIOUS: duplicate key id "${kid}"`);
+    seen.add(kid);
+    hexKey(hex as string | undefined, `ENCRYPTION_KEYS_PREVIOUS[${kid}]`); // validates 64-hex; never logs the value
+  }
+}
+
+/**
  * Open a v2 envelope, or fall back to a legacy v1 envelope (single key, no AAD).
  * Returns `legacy: true` when it came from the pre-Phase-05 format so the caller
  * can require re-encryption or reauthorization. A v1 envelope's context cannot be

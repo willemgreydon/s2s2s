@@ -1,46 +1,135 @@
 # Production readiness — hard gates before going public
 
-**Current status: local development scaffold, not approved for internet production.**
+**Last assessed:** M06.05.2 — 2026-12-06. See `docs/security/` for detailed evidence.
 
-## Security (must pass)
+**Current deployment:** `s2s2s.mitterbergerlab.at` — private production, owner-controlled, no public registration, no live provider credentials.
 
-- [ ] Replace single-owner bootstrap with hardened identity provider or full secure session lifecycle, MFA, reset/recovery, invitation and role-based workspace authorization.
-- [ ] Add persistent distributed login attempt throttling, API rate limits, CSRF regression testing, security headers/CSP, proper audit of authentication events, account takeover review.
-- [ ] Conduct threat model, secret scanning, dependency/SCA and penetration tests. Add secrets in managed secret store; implement encryption-key versioning and platform token rotation.
-- [ ] Validate platform permissions/scopes at connect and before scheduling. Implement revocation/deauthorization callbacks and platform data deletion requirements.
-- [ ] Test multi-tenant query isolation with negative tests. Add least-privilege database users and a tenant isolation strategy.
-- [ ] Draft GDPR data inventory, processor/subprocessor policies, DPA review, deletion and export workflows; assess hosting region and transfer obligations.
-- [ ] Ensure consent, platform content rights and human oversight for scheduled and AI-generated posts.
+---
 
-## Reliability and publishing (must pass)
+## Gate A — Security
 
-- [ ] Add durable object storage/CDN for media; verify asset accessibility, MIME magic numbers, file dimensions, virus scanning where appropriate.
-- [ ] Add worker heartbeat/lease, crash detection, job reconciliation and operator action for ambiguous posts; no blind replay of live publish requests.
-- [ ] Add provider-specific rate-limit and quota handling, token refresh, reconnect UX, and health monitoring.
-- [ ] Validate every provider adapter against sandbox/test accounts, publish image/text/video feature matrix, and assert actual API receipt.
-- [ ] Add full integration and E2E test suite, database migration tool, backups + restore drills, worker process supervision, trace IDs and alerting.
-- [ ] Define retry policy for errors that are provably safe; introduce a dead-letter dashboard and cancellation safeguards.
-- [ ] Implement moderation and publishing policies for different brand workspaces, kill switch and dedicated approval roles.
-- [ ] Add ability to cancel a scheduled individual publication from UI, edit/re-schedule, and inspect external post status.
-- [ ] Confirm every OAuth client and permission is approved by the platform for intended external use.
+### Status per sub-item
 
-## UX, accessibility and operations
+| Item | Status | Evidence |
+|------|--------|---------|
+| Hardened session lifecycle, MFA extension points, role-based workspace authorization | ✅ VERIFIED | `SECURITY.md`, `THREAT-MODEL.md` T1–T15; tested `isolation.integration.ts`, `authz.test.ts` |
+| Login throttling (5/15min, DB-backed), CSRF same-origin check, security headers/CSP (enforced, not report-only) | ✅ VERIFIED | `SECURITY.md §Request integrity`, `§Security headers`; `auth-messages.test.ts` |
+| Threat model, secret scanning, dependency/SCA audit | ✅ PASSED (M06.05.2) | `THREAT-MODEL.md` v2 (51 threats); `DEPENDENCY-AUDIT.md`; 0 vulns; gitleaks blocking in CI; SBOM generated per CI run |
+| Penetration test | ❌ NOT EXECUTED | Required before public launch; automated tests do not substitute |
+| Encryption key versioning and rotation | ✅ VERIFIED | `CREDENTIAL-VAULT-ASSESSMENT.md`; `vault.test.ts` (7 tests); `rotate-keys.ts` integration |
+| Platform permission/scope validation at connect | ⚠️ PARTIAL | LinkedIn: required scopes enforced at connect time (M06.05.2 — `checkRequiredScopes`). Meta granted scopes: carry-forward (Phase 07, BISU token has no scope list in response); publishing disabled |
+| Multi-tenant isolation with negative tests | ✅ VERIFIED | `isolation.integration.ts`, `media-authz.integration.ts`; composite FK constraints |
+| MFA | ❌ NOT IMPLEMENTED | Documented blocker — required before public launch; accepted for current private phase |
+| GDPR data inventory, DPA, deletion/export | ❌ NOT STARTED | Required before public launch |
+| Consent, content rights, human oversight | ❌ NOT STARTED | Required before public launch |
 
-- [ ] WCAG 2.2 AA review, keyboard flows, forms and screen readers; test against real content at mobile and 200% zoom.
-- [ ] Add channel-specific media previews, character/asset constraints, Alt text and branded caption variants.
-- [ ] Implement localization, per-workspace time zones, DST scheduling tests and daylight-saving edge cases.
-- [ ] Add meaningful analytics only after the relevant official APIs are connected and authorized.
-- [ ] Lock brand, domain, logo, naming clearance and legal notices before public launch.
+**Gate A overall:** PARTIALLY COMPLETE — private phase accepted with documented open items. **BLOCKED for public launch** (MFA, penetration test, GDPR).
 
-## Target domain: s2s2s.mitterbergerlab.at
+---
 
-1. Select host for **two always-on services**: Next.js web and persistent worker. A stateless frontend-only deployment is insufficient for this scaffold.
-2. Provision managed PostgreSQL with encrypted connections, automated backups and private networking.
-3. Replace local media with shared object storage + HTTPS URL signing; migrate credentials to host secret manager.
-4. Set `APP_URL=https://s2s2s.mitterbergerlab.at`; set secure session cookies and production OAuth redirect URIs exactly.
-5. In the `mitterbergerlab.at` DNS zone, create the `s2s2s` record prescribed by your hosting provider (CNAME or A/AAAA; do **not** assume a generic provider hostname). Verify HTTPS before OAuth activation.
-6. Deploy migration and web/worker from the same release; configure supervision, logging, alerts, status checks and backout.
-7. Test only test accounts first, then migrate one genuine authorized brand at a time.
-8. Publish privacy notice, terms and support contact; verify relevant trademark clearance.
+## Gate B — Live Provider Credential Storage
 
-The repository deliberately does not contain production credentials, DNS records or a push-to-production action.
+| Item | Status | Evidence |
+|------|--------|---------|
+| Credential vault implementation | ✅ PASSED | AES-256-GCM, AAD context binding, key versioning, CAS-fenced rotation — `CREDENTIAL-VAULT-ASSESSMENT.md` |
+| No default or hardcoded credentials | ✅ VERIFIED | Seed requires `ADMIN_EMAIL` + ≥16-char password |
+| Key versioning + rotation procedure | ✅ VERIFIED | `CREDENTIAL-VAULT.md`; dry-run default |
+| Nonce uniqueness | ✅ VERIFIED | `randomBytes(12)` per seal |
+| Workspace isolation at crypto layer | ✅ VERIFIED | AAD includes `workspaceId`; AUTH-07 tested |
+| Token expiry tracking + revocation path | ✅ VERIFIED | `deriveCredentialState()` + `needs_reauth` state |
+| Sensitive log redaction | ✅ VERIFIED | No plaintext in logs, responses, or events |
+| Failure modes fail-closed (no silent partial decrypt) | ✅ VERIFIED | All `open()` paths throw on mismatch |
+| No actual provider credentials stored yet | ✅ CORRECT for current phase | No live OAuth performed |
+| Meta/LinkedIn provider app approved for production use | ❌ OWNER ACTION REQUIRED | Requires Meta App Review for public production; test mode only until then |
+
+**Gate B overall:** VAULT IMPLEMENTATION PASSED. **OWNER ACTION REQUIRED** before first live credential: verify provider app status in Meta developer console; confirm production OAuth redirect URIs registered.
+
+---
+
+## Gate C — First Authorized Provider Connection
+
+| Item | Status |
+|------|--------|
+| Gate B passed | ✅ |
+| Approved Meta developer app (not dev-mode only) | ❌ OWNER ACTION REQUIRED |
+| Test Page + eligible professional account available | ❌ OWNER ACTION REQUIRED |
+| Granted scopes verified post-connect | ❌ BLOCKED (Phase 07) |
+| Provider deauth/data-deletion callbacks | ❌ BLOCKED (Phase 07+) |
+
+**Gate C overall:** BLOCKED — provider app approval and test account setup required.
+
+---
+
+## Gate D — Automated Live Publishing
+
+| Item | Status |
+|------|--------|
+| Gate C passed | ❌ BLOCKED |
+| `PUBLISHING_ENABLED=true` with verified provider config | ❌ NOT SET |
+| Provider sandbox publish test | ❌ NOT EXECUTED |
+| All publications fail-closed without explicit enable | ✅ VERIFIED (double gate) |
+
+**Gate D overall:** BLOCKED.
+
+---
+
+## Reliability and Publishing
+
+| Item | Status | Evidence |
+|------|--------|---------|
+| Durable object storage for media | ✅ Local (S3-compatible pending real endpoint) | `MEDIA-INFRASTRUCTURE.md`; S3 adapter ready, env-gated test |
+| Worker heartbeat/lease, crash detection, reconciliation | ✅ VERIFIED | `PUBLISHING-ENGINE.md`; `publishing.integration.ts` 14 failure-injection tests |
+| Provider rate-limit and token refresh | ✅ PARTIAL | Refresh engine + CAS fence; per-provider rate-limit handler is Phase 07 |
+| Provider sandbox test publish | ❌ NOT EXECUTED | Gate C required first |
+| Integration + E2E test suite | ✅ 125 integration + 2 Playwright e2e (M06.05.2) | `STATE.md`; +16 security regression tests |
+| DB migration tool, worker supervision, trace IDs | ✅ Partial | Migration in CI; worker boots fail-closed; trace IDs via `correlation_id`; supervision is Vercel platform |
+| Dead-letter dashboard, retry policy | ✅ PARTIAL | `needs_reconcile` state; operator runbook; no UI dashboard yet |
+| Cancel scheduled publication from UI | ✅ VERIFIED | `cancelPublication` + `/api/publications/cancel` |
+
+---
+
+## UX, Accessibility and Operations
+
+| Item | Status |
+|------|--------|
+| WCAG 2.2 AA review | ❌ NOT STARTED |
+| Channel-specific previews, Alt text, captions | ❌ NOT STARTED |
+| Localization, timezones, DST | ❌ NOT STARTED |
+| Analytics | ❌ Deferred — requires live provider connections |
+| Brand, domain, naming clearance, legal notices | ❌ NOT STARTED |
+
+---
+
+## Infrastructure Checklist (s2s2s.mitterbergerlab.at)
+
+| Step | Status |
+|------|--------|
+| 1. Two always-on services (Next.js + worker) | ✅ Vercel + worker on same deployment |
+| 2. Managed PostgreSQL (encrypted, automated backups, private network) | ✅ Neon production branch |
+| 3. Shared object storage + secret manager | ⚠️ Local storage active; S3 real endpoint unverified (env-gated gate retained) |
+| 4. `APP_URL`, secure cookies, production OAuth redirect URIs | ✅ VERIFIED |
+| 5. DNS + HTTPS | ✅ Verified — `s2s2s.mitterbergerlab.at` resolves with valid cert |
+| 6. Migration + web/worker from same release | ✅ VERIFIED in M06.04.2 |
+| 7. Test accounts first, then authorized brands | ❌ Pending Gate C |
+| 8. Privacy notice, terms, support contact, trademark clearance | ❌ Required before public launch |
+
+---
+
+## M06.04.2 Owner Acceptance Gates (outstanding from previous release)
+
+| Gate | Status |
+|------|--------|
+| Authenticated browser test on `s2s2s.mitterbergerlab.at` (physical device login) | ❌ OWNER ACTION REQUIRED — not automatable |
+| `PUBLISHING_ENABLED` confirmed in Vercel production environment | ✅ VERIFIED in M06.04.2 session (Vercel env var confirmed) |
+
+---
+
+## Summary Decision Table
+
+| Capability | Decision |
+|-----------|---------|
+| Private application operation | ✅ VERIFIED — private production live and accepted |
+| Public application launch | ❌ BLOCKED — MFA, penetration test, GDPR, UX review required |
+| Live provider credential storage | ⚠️ VAULT PASSED — OWNER ACTION REQUIRED (provider app approval) |
+| First authorized provider connection | ❌ BLOCKED — Gate C owner actions required |
+| Automated live publishing | ❌ BLOCKED — Gate D |

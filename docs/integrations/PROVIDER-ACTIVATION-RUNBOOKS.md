@@ -44,7 +44,19 @@
 After connecting:
 1. The UI dashboard should show discovered Pages under Channels.
 2. Verify at least one Page appears (empty discovery = Page not assigned to the BISU or scope missing).
-3. Phase 07 required: call `GET /me?fields=permissions` with the BISU token to verify granted permissions include the required set.
+3. **Granted-scope verification (Phase 07 owner action):** call with the BISU token:
+   ```
+   GET https://graph.facebook.com/v27.0/me?fields=permissions&access_token={bisu_token}
+   ```
+   Confirm all five permissions appear with `status: "granted"`:
+   `pages_show_list`, `pages_manage_posts`, `pages_read_engagement`, `business_management`, `public_profile`.
+   A permission with `status: "declined"` requires reconnection with the corrected login configuration.
+4. **Page capability check (Phase 07 owner action):** call:
+   ```
+   GET https://graph.facebook.com/v27.0/me/assigned_pages?fields=id,name,can_post&access_token={bisu_token}
+   ```
+   Confirm `can_post: true` for at least one Page. If `can_post` is false, the Page role or Business Portfolio asset assignment is missing.
+5. Phase 07 implementation will automate steps 3–4 and populate `provider_capabilities` from the response before recording the account as `connected`.
 
 ### Token expiration and revocation behavior
 - BISU/SUAT tokens issued under Facebook Login for Business do not expire by default under the **never-expire** configuration (verify in your app settings).

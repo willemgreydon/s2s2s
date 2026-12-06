@@ -58,6 +58,21 @@
 
 **Gate C overall:** BLOCKED — provider app approval and test account setup required.
 
+### Phase 07 owner-executable sequence (prerequisite for Gate C)
+
+Execute in order. Steps 1–4 are external to the codebase and do not require a code deploy.
+
+1. **Meta developer app** — create or designate an app at developers.facebook.com with the Facebook Login for Business product. Add `https://s2s2s.mitterbergerlab.at/api/oauth/callback` as an exact redirect URI. See `PROVIDER-ACTIVATION-RUNBOOKS.md` §Meta — Facebook Pages for the full configuration.
+2. **Login Configuration** — create a Pages-type login configuration (`config_id`) with scopes: `pages_show_list`, `pages_manage_posts`, `pages_read_engagement`, `business_management`, `public_profile`.
+3. **Vercel env vars** — add to Production environment (Vercel dashboard → Settings → Environment Variables):
+   - `META_CLIENT_ID` — App ID from developers.facebook.com
+   - `META_CLIENT_SECRET` — App Secret (Secret type; never log or echo)
+   - `META_FACEBOOK_CONFIG_ID` — numeric ID of the Login Configuration from step 2
+4. **Test Page and Business Portfolio** — create a test Facebook Page; share it as a business asset in a Business Portfolio associated with the app. Assign the operator's Meta account as Developer or Tester in the app.
+5. **First connection** — log in to s2s2s, navigate to Channels, click Connect Facebook Pages, and complete the OAuth flow with the test Page's owner account.
+6. **Capability verification** — after connecting, execute the Graph API calls in `PROVIDER-ACTIVATION-RUNBOOKS.md` §Authorization verification procedure steps 3–4. Confirm all five permissions `granted` and `can_post: true`. Record results in `PHASE-07-REPORT.md`.
+7. **Independent penetration test** — required before Gate A (public launch). Does not block Phase 07 development-mode testing.
+
 ---
 
 ## Gate D — Automated Live Publishing

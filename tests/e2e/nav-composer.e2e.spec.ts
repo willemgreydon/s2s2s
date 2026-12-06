@@ -34,7 +34,10 @@ test('composer: preview reflects content + honest length limit, failed save pres
   const dialog = page.getByRole('dialog', { name: 'Compose signal' });
   await expect(dialog).toBeVisible();
 
-  await dialog.getByLabel('Title').fill('E2E composer draft');
+  // Unique per invocation: prevents cross-project DB contamination when chromium
+  // and webkit share the same disposable database in the same playwright run.
+  const draftTitle = `E2E composer draft ${Date.now()}`;
+  await dialog.getByLabel('Title').fill(draftTitle);
   await dialog.getByLabel(/Caption/).fill('Hello from the editorial studio');
   // The live preview reflects the entered caption (one card per selected channel).
   await expect(dialog.getByText('Hello from the editorial studio').first()).toBeVisible();
@@ -55,7 +58,7 @@ test('composer: preview reflects content + honest length limit, failed save pres
   await dialog.getByRole('button', { name: /Save draft/ }).click();
   await expect(dialog.getByRole('alert')).toBeVisible();
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByLabel('Title')).toHaveValue('E2E composer draft');
+  await expect(dialog.getByLabel('Title')).toHaveValue(draftTitle);
   await page.unroute('**/api/content');
 
   // The real API persists the draft: success notice + EXACTLY ONE record in Studio
@@ -63,5 +66,5 @@ test('composer: preview reflects content + honest length limit, failed save pres
   await dialog.getByLabel(/Caption/).fill('Final caption for the draft');
   await dialog.getByRole('button', { name: /Save draft/ }).click();
   await expect(page.getByText('Draft created. Review before scheduling.')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'E2E composer draft' })).toHaveCount(1);
+  await expect(page.getByRole('heading', { name: draftTitle })).toHaveCount(1);
 });

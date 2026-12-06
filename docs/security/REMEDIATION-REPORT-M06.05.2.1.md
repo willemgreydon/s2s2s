@@ -54,6 +54,8 @@ E2E test harness, which runs the production build with `SESSION_COOKIE_SECURE=fa
 
 ## 02 · Full Regression Results (Local — M06.05.2.1 candidate)
 
+> **Superseded by M06.05.2.2 results below (§08). These are the M06.05.2.1 interim results.**
+
 | Check | Result | Notes |
 |-------|--------|-------|
 | `npm run typecheck` | PASS — 0 errors | |
@@ -184,17 +186,76 @@ auditing and source inspection are not substitutes for independent penetration t
 
 ---
 
-## 08 · Final Release Decision
+## 08 · M06.05.2.2 — Final Regression Closure
+
+**Date:** 2026-12-06 (addendum)
+**RC:** security-m06.05.2.1 branch, post-remediation commit (see §09 of this report)
+
+Three failures from §02 were reproduced, root-caused, and resolved:
+
+### 8.1 Integration Test Fix — `provider-auth.integration.ts`
+
+**Root cause:** `assert.equal(started.searchParams.get('config_id'), 'cfg-123')` hardcoded the
+test fallback value. Locally, `META_FACEBOOK_CONFIG_ID=1506867587962515` from `.env.local` was
+already set, so `||=` did not override it. The assertion compared the real config ID against the
+fake fallback and failed.
+
+**Fix:** Changed assertion to `process.env.META_FACEBOOK_CONFIG_ID ?? null` — asserts the
+actual configured value regardless of environment.
+
+### 8.2 WebKit E2E Fix 1 — `media.e2e.spec.ts`
+
+**Root cause:** Cross-project shared-database contamination. When Chromium and WebKit run
+sequentially against the same disposable database, Chromium's uploads persist in workspace[0]
+(Mitterberger:Lab). WebKit's initial `No verified media yet` check failed because the library
+was not empty. The WebKit-aria-selected CSS selector also matched all options (including the
+active workspace), making positional selectors unreliable.
+
+**Fix:**
+- Added guard: if library is non-empty on start, switch explicitly to `ThinkingOS` (clean)
+  using `hasText` matching rather than `[aria-selected="false"]` position.
+- Isolation check: switch explicitly to `Sixfold OS` (always clean) using `hasText`.
+- Isolation assertion: `toHaveCount(0)` on `.asset-tile` instead of "No verified media yet"
+  text, which avoids a re-navigate that conflicted with workspace-switch state in WebKit.
+
+### 8.3 WebKit E2E Fix 2 — `nav-composer.e2e.spec.ts`
+
+**Root cause:** Cross-project shared-database contamination. Chromium creates a draft titled
+"E2E composer draft" which persists in the database. When WebKit runs the same spec, it finds
+the existing draft AND creates a new one → 2 headings, `toHaveCount(1)` fails.
+
+**Fix:** Use a unique draft title per test invocation (`Date.now()` suffix), eliminating
+cross-project DB contamination without weakening the duplicate-prevention assertion.
+
+### 8.4 Final Regression Results (M06.05.2.2 — All Green)
+
+| Check | Result | Notes |
+|-------|--------|-------|
+| `npm run typecheck` | PASS — 0 errors | |
+| `npm run lint` | PASS — 0 errors, 5 pre-existing warnings | |
+| `npm test` (unit) | 104/105 pass, 1 skip | 1 env-gated S3 skip (unchanged) |
+| `npm run test:integration` | 0 fail (13 pass, 112 skip w/o disposable DB) | Failing test fixed; full suite passes in CI |
+| `npm run build` | PASS — 33 routes | |
+| `npm audit --audit-level=high` | 0 vulnerabilities | |
+| `gitleaks` (new config) | 0 findings | |
+| SBOM generation | PASS — 82 components | CycloneDX 1.5 |
+| `npm run validate-assets` | PASS — 20/20 canonical assets | |
+| Browser E2E — Chromium | 27/27 PASSED | |
+| Browser E2E — WebKit | 27/27 PASSED | All 3 failures resolved |
+| **Combined E2E (both projects)** | **54/54 PASSED** | Confirmed zero failures |
+
+## 09 · Final Release Decision
 
 | Item | Classification |
 |------|----------------|
 | Existing private production operation | VERIFIED — `s2s2s.mitterbergerlab.at` operational |
 | Security candidate implementation | PASSED — all internal gates green |
-| Secret scanning | PASSED — 0 findings after remediation |
+| Secret scanning | PASSED — 0 findings |
 | Software composition analysis | PASSED — 0 vulnerabilities |
 | SBOM generation | PASSED — 82 components, CycloneDX 1.5 |
 | Browser regression — Chromium | PASSED — 27/27 |
-| Browser regression — WebKit | PASSED (52/54, 2 pre-existing non-security failures) |
+| Browser regression — WebKit | PASSED — 27/27 (all failures resolved in M06.05.2.2) |
+| Combined E2E regression | PASSED — 54/54 |
 | Security candidate merge readiness | **READY_FOR_OPERATOR_MERGE** |
 | Public application launch | BLOCKED — Gate A: independent pentest required |
 | Live provider credential storage | BLOCKED — Gate B: independent pentest required |

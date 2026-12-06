@@ -50,7 +50,7 @@ test('authorized start creates a pending transaction; unconfigured provider erro
   const r = await startAuthorization({ workspaceId: WS, userId: USER, sessionToken: SESSION, providerId: 'facebook' });
   assert.ok('url' in r && r.url.includes('facebook.com'));
   const started = new URL((r as { url: string }).url);
-  assert.equal(started.searchParams.get('config_id'), 'cfg-123'); // Unified Login carries config_id…
+  assert.equal(started.searchParams.get('config_id'), process.env.META_FACEBOOK_CONFIG_ID ?? null); // Unified Login carries config_id…
   assert.equal(started.searchParams.get('scope'), null);          // …and NEVER scope (Meta: scope must not be used)
   assert.equal(started.searchParams.get('response_type'), 'code');
   assert.ok(!r.url.includes('code_challenge')); // meta strategy declares no PKCE — never falsely claimed

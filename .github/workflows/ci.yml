@@ -63,5 +63,5 @@ jobs:
         run: npm run test:integration
       - name: Production build
         run: npm run build
-      - name: Dependency audit (high severity, non-blocking)
-        run: npm audit --audit-level=high || true
+      - name: Dependency audit (high+ severity, blocking)
+        run: npm audit --audit-level=high

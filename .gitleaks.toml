@@ -1,0 +1,10 @@
+title = "s2s2s gitleaks configuration"
+
+# Exclude generated build artifacts from secret scanning.
+# Source-controlled files are scanned without exception.
+[allowlist]
+  description = "Build artifacts and local dev files (gitignored; not in CI checkout source)"
+  paths = [
+    '''^\.next/''',
+    '''^\.next-e2e/''',
+  ]

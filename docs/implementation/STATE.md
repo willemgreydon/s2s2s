@@ -2,13 +2,13 @@
 
 > Read this + `MASTER-PLAN.md` before making changes. Keep confirmed facts separate from assumptions.
 
-- **Current phase:** 06 — Media Infrastructure (**engineering-complete** 2026-11-28; environmental release gates carried forward, see `PHASE-06-REPORT.md` §F) + **M06.05.1 security hardening branch open** (`security-m06.05.1`)
+- **Current phase:** 06 — Media Infrastructure (**engineering-complete** 2026-11-28; environmental release gates carried forward, see `PHASE-06-REPORT.md` §F) + **M06.05.2 security acceptance complete** (`security-m06.05.1` — PR ready for owner review)
 - **Last completed phase:** 06 — Media Infrastructure
-- **Working branch:** `main` (experience-upgrade merged 2026-12-06); **security branch:** `security-m06.05.1` (PR pending)
+- **Working branch:** `main` (experience-upgrade merged 2026-12-06); **security branch:** `security-m06.05.1` (PR open — owner review required before merge)
 - **Date:** 2026-12-06
 - **Production:** LIVE — `dpl_2h872ccGyxXwCmyJt5G1bJy7qb8F`, SHA `03799f6f`, READY PROMOTED at `s2s2s.mitterbergerlab.at` (M06.04.2 — private production accepted, automated gates passed)
 - **Rollback:** `dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD` (`cf47ed1c`) — `vercel rollback dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD --scope willemgreydons-projects`
-- **Next task:** Merge `security-m06.05.1` after owner review (see `REMEDIATION-REPORT-M06.05.1.md §M06.05.2 Acceptance`), then **Phase 07 — Facebook Pages Production Integration**. Do not weaken the publishing fail-closed gate or the canonical media integrity path. Owner-only acceptance gates (authenticated browser) remain open from M06.04.2.
+- **Next task:** Owner reviews and merges `security-m06.05.1` PR (see `REMEDIATION-REPORT-M06.05.2.md` for evidence and residual risk). After merge + production deployment: **Phase 07 — Facebook Pages Production Integration**. Owner gates before first live provider connection documented in `PROVIDER-ACTIVATION-RUNBOOKS.md`.
 - **Parallel UI track:** branch `experience-upgrade` MERGED into `main` via PR #3 (2026-12-06T13:46:08Z).
 
 ## Phase 06 progress (Media Infrastructure)

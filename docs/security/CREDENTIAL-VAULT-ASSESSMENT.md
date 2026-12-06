@@ -1,6 +1,6 @@
 # s2s2s — Credential Vault Security Assessment
 
-**Date:** 2026-12-06 (M06.05.1)
+**Date:** 2026-12-06 (M06.05.2 — updated)
 **Scope:** `lib/server/vault.ts`, `lib/server/credentials.ts`, `scripts/rotate-keys.ts`, `docs/engineering/CREDENTIAL-VAULT.md`
 **Method:** Code review against OWASP ASVS V6 (Stored Cryptography) and V2 (Authentication)
 
@@ -91,7 +91,7 @@ The `workspaceId` field is part of the AAD, binding every credential to its work
 | Wrong key / unknown kid | `open()` throws — no silent fallback |
 | Wrong AAD context | `open()` throws — no silent fallback |
 | `ENCRYPTION_KEY` missing or invalid | `loadServerEnv()` throws at process startup |
-| `ENCRYPTION_KEYS_PREVIOUS` invalid JSON | `keyById()` throws on first use |
+| `ENCRYPTION_KEYS_PREVIOUS` invalid JSON | `validateVaultConfig()` throws at process startup (M06.05.2) |
 | Undecryptable credential during rotation | Reported and flagged for reauth; not replaced |
 
 ### Token Expiry & Revocation
@@ -109,7 +109,7 @@ The `workspaceId` field is part of the AAD, binding every credential to its work
 |----|---------|----------|----------------|
 | CV-01 | No HSM/KMS for key material | Medium | Acceptable for current private phase; Vercel env var scoping is the control. Upgrade path: Vercel KMS or external secret manager before public launch |
 | CV-02 | Legacy v1 envelopes have no AAD (pre-Phase-05) | Low | Flagged `legacy:true`; reauth path exists; v1 never produced. Will drain as accounts reauthorize |
-| CV-03 | `ENCRYPTION_KEYS_PREVIOUS` not validated at startup | Low | Currently validated only on first `keyById()` call. If the JSON is malformed, the first open of a rotated credential fails at runtime. Mitigation: add validation to `loadServerEnv()` |
+| CV-03 | `ENCRYPTION_KEYS_PREVIOUS` not validated at startup | Low | **RESOLVED (M06.05.2)** — `validateVaultConfig()` added to `lib/server/vault.ts`, called from `loadServerEnv()`. Validates JSON structure, key identifiers, 64-hex format, duplicate kid, and active-kid collision. Fails closed at startup; never exposes key material. 6 regression tests in `tests/security-regression.integration.ts`. |
 
 ---
 

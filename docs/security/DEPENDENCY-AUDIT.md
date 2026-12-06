@@ -1,6 +1,7 @@
 # s2s2s — Dependency & Supply-Chain Security Audit
 
-**Date:** 2026-12-06 (M06.05.1)
+**Date:** 2026-12-06 (M06.05.2 — updated)
+**Package manager:** npm (confirmed — `package-lock.json` lockfileVersion 3; no `pnpm-lock.yaml`; `npm ci` in CI)
 **Tool:** `npm audit` v10 against `package-lock.json`
 **Scope:** 430 packages (direct + transitive)
 
@@ -72,29 +73,39 @@ Direct production dependencies (from `package.json#dependencies`) audited for kn
 
 ## Secret Scanning
 
-**Current status:** No automated secret scanner (gitleaks, truffleHog) runs in CI or as a pre-commit hook.
+**Status (M06.05.2):** Gitleaks binary (v8.21.2) added to CI workflow — runs `--no-git --redact` scan at build time. Gate is blocking.
 
-**Manual audit findings:**
+**Manual audit findings (unchanged):**
 - `.env.example` contains no real credentials — only placeholder `your-*` values and format documentation.
 - No hardcoded API keys, tokens, or passwords found in source.
 - CI uses a deterministic test key (`00`.repeat(32)) — clearly non-secret, never used outside CI.
 - Git history: no evidence of accidentally committed real secrets.
 
-**Recommendation:** Add `gitleaks` to CI for pre-commit and CI-time secret detection. Acceptable gap for current private phase; required before public launch or before live credentials are added to developer machines.
-
 ---
 
 ## Software Bill of Materials (SBOM)
 
-No formal CycloneDX or SPDX SBOM is generated. Vercel records the git SHA and deployment ID with every production deployment as a lightweight substitute.
+**Status (M06.05.2):** SBOM generation implemented using `npm sbom` (npm v9+ built-in, no additional dependency).
 
-**Recommendation:** Add SBOM generation (`npm sbom --format=cyclonedx`) to the CI release workflow before public launch.
+| Property | Value |
+|----------|-------|
+| Format | CycloneDX JSON, specVersion 1.5 |
+| Scope | Production dependencies only (`--omit dev`) |
+| Component count | 82 (as of this release) |
+| Generation command | `npm sbom --sbom-format cyclonedx --sbom-type application --omit dev` |
+| CI artifact | Uploaded as `sbom-<sha>` with 90-day retention |
+| Commit association | `serialNumber` (UUID) + `metadata.timestamp` link the SBOM to the exact build |
+
+The SBOM is not committed to the repository — it is regenerated on each CI run and uploaded as a build artifact, ensuring it always reflects the installed dependency graph for the exact commit being built.
 
 ---
 
-## Recommended CI Changes (applied this release)
+## CI Security Gates (cumulative)
 
-1. `npm audit --audit-level=high` made **blocking** (removed `|| true`). Applies to high and critical findings.
+1. `npm audit --audit-level=high` **blocking** (M06.05.1 — removed `|| true`).
+2. **Secret scanning** (M06.05.2 — gitleaks v8.21.2, `--no-git --redact`, blocking).
+3. **Security regression tests** (M06.05.2 — `npm run test:integration` pattern filter covers security suite).
+4. **SBOM generation** (M06.05.2 — CycloneDX artifact per commit).
 2. Lock file updated with 2 patch-level fixes.
 
 ---

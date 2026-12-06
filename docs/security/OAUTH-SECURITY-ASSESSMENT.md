@@ -1,6 +1,6 @@
 # s2s2s — OAuth Security Assessment
 
-**Date:** 2026-12-06 (M06.05.1)
+**Date:** 2026-12-06 (M06.05.2 — updated)
 **Scope:** `lib/server/oauth.ts`, `lib/server/registry.ts`, `app/api/oauth/start/`, `app/api/oauth/callback/`, `lib/shared/providers.ts`
 **Method:** Code review against RFC 6749, RFC 7636 (PKCE), RFC 9700 (OAuth 2.1 best practices), OWASP ASVS V3
 **Providers:** Meta (Facebook + Instagram, Unified Login), LinkedIn (OIDC). Threads deferred (ACCESS_REVIEW_REQUIRED).
@@ -82,10 +82,12 @@ The OAuth transaction carries `workspace_id` (the workspace that initiated the f
 
 | Provider | Status | Detail |
 |---------|--------|--------|
-| LinkedIn | ✅ | `token.scope` parsed and stored; `scope_verified=true` when non-empty |
-| Meta (Facebook + Instagram) | ⚠️ **Carry-forward** | `grantedScopes: []`; `scope_verified=false`. The Unified Login BISU token does not return a scope in the token response (the config_id encapsulates the permission set). Phase 07 must verify granted permissions via the Graph API before publish attempts. |
+| LinkedIn | ✅ **ENFORCED (M06.05.2)** | `token.scope` parsed; `checkRequiredScopes()` verifies all required scopes (`openid profile w_member_social`) are present. Missing scopes throw `OAuthStageError('insufficient_scope')` — the connection is rejected rather than stored with partial access. `scope_verified=true` when all required scopes confirmed. |
+| Meta (Facebook + Instagram) | ⚠️ **Carry-forward** | `grantedScopes: []`; `scope_verified=false`. The Unified Login BISU token does not return a scope list in the token response — permissions are embedded in the `config_id` configuration. Phase 07 must verify granted permissions via `GET /me?fields=permissions` before publish attempts. |
 
-**Risk:** App could attempt a Meta API call without the required permissions, resulting in a 403. This is a reliability / runtime failure, not a security vulnerability (the token is real; the app doesn't have elevated access beyond what was granted).
+**LinkedIn scope enforcement** (`lib/server/oauth.ts#linkedinExchanger`): `checkRequiredScopes(cfg.def.scopes, grantedScopes)` returns missing scopes; non-empty → `OAuthStageError('insufficient_scope')`. Exported as `checkRequiredScopes()` for independent testing. Test coverage: `tests/security-regression.integration.ts` (3 pure tests).
+
+**Meta risk:** App could attempt a Meta API call without the required permissions, resulting in a 403. This is a reliability / runtime failure, not a security vulnerability (the token is real; the app doesn't have elevated access beyond what was granted). Mitigated by publishing being disabled until Phase 07.
 
 ## Account Discovery Authorization
 
@@ -94,7 +96,7 @@ Discovered accounts (`provider_discovered_accounts`) are workspace-scoped and no
 ## Callback Error Handling
 
 `OAuthStageError` carries:
-- `stage`: one of 14 typed lifecycle stages (never a raw provider error)
+- `stage`: one of 15 typed lifecycle stages (never a raw provider error; `insufficient_scope` added M06.05.2)
 - `correlationId`: 6-byte random hex for operator correlation (not a secret)
 - `safeDetail`: provider's own error text or HTTP status, truncated to 180/200 chars — never a token, code, or credential
 
@@ -129,7 +131,7 @@ Each credential envelope is bound to its provider via the AAD `p: provider` fiel
 
 | ID | Finding | Severity | Status |
 |----|---------|----------|--------|
-| OA-01 | Meta granted scopes not verified at connect time | Medium | Carry-forward; addressed in Phase 07; publishing not enabled |
+| OA-01 | Meta granted scopes not verified at connect time | Medium | **Partially resolved (M06.05.2):** LinkedIn now enforces scope verification via `checkRequiredScopes()`. Meta Unified Login remains carry-forward (Phase 07) — BISU token does not return a scope list. |
 | OA-02 | Provider deauth/data-deletion callbacks not implemented | Medium | Phase 07+ requirement; no live connections yet |
 | OA-03 | Actions pinned by tag, not SHA (CI — not OAuth specific) | Low | Acceptable for private phase |
 

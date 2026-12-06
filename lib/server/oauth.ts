@@ -26,7 +26,7 @@ const TX_TTL_MS = 10 * 60 * 1000;
 export const OAUTH_STAGES = ['missing_credentials', 'missing_config', 'invalid_request', 'invalid_state',
   'session_or_state_invalid', 'not_authorized', 'provider_declined', 'token_exchange_failed',
   'identity_lookup_failed', 'asset_discovery_failed', 'no_assets_shared', 'persistence_failed',
-  'access_review_required', 'unknown'] as const;
+  'access_review_required', 'insufficient_scope', 'unknown'] as const;
 export type OAuthStage = typeof OAUTH_STAGES[number];
 export class OAuthStageError extends Error {
   constructor(public stage: OAuthStage, public correlationId: string, public safeDetail?: string) {
@@ -36,6 +36,15 @@ export class OAuthStageError extends Error {
 }
 /** A short, non-secret id to correlate an operator-visible failure with server logs. */
 export function newCorrelationId(): string { return randomBytes(6).toString('hex'); }
+
+/**
+ * Returns scopes from requiredScopes that are absent in grantedScopes.
+ * Used by exchangers to enforce that the token exchange returned the full
+ * required permission set. Exported for testing.
+ */
+export function checkRequiredScopes(requiredScopes: string[], grantedScopes: string[]): string[] {
+  return requiredScopes.filter(s => !grantedScopes.includes(s));
+}
 function safeMsg(e: unknown): string { return (e instanceof Error ? e.message : 'error').slice(0, 180); }
 
 /** The destination platform (= accounts.provider) a discovered account type belongs to. */
@@ -278,8 +287,16 @@ export const linkedinExchanger: AuthExchanger = {
     const profile = await jsonOrThrow(await fetch('https://api.linkedin.com/v2/userinfo', { headers: { Authorization: `Bearer ${token.access_token}` } }), 'LinkedIn profile');
     if (typeof profile.sub !== 'string') throw new Error('LinkedIn identity missing');
     const subject = `urn:li:person:${profile.sub}`;
+    const grantedScopes = typeof token.scope === 'string' ? (token.scope as string).split(/[ ,]+/).filter(Boolean) : [];
+    // Verify the token exchange returned ALL required scopes. A partial grant means the
+    // user declined a permission — reject rather than connect with reduced capability.
+    const missing = checkRequiredScopes(cfg.def.scopes, grantedScopes);
+    if (missing.length > 0) {
+      const cid = newCorrelationId();
+      throw new OAuthStageError('insufficient_scope', cid, `missing: ${missing.join(',')}`);
+    }
     return {
-      subject, grantedScopes: typeof token.scope === 'string' ? (token.scope as string).split(/[ ,]+/).filter(Boolean) : [],
+      subject, grantedScopes,
       userToken: String(token.access_token), userTokenExpiry: token.expires_in ? Date.now() + Number(token.expires_in) * 1000 : null,
       discovered: [{ externalId: subject, accountType: 'linkedin_member', displayName: String(profile.name ?? profile.given_name ?? 'LinkedIn member'), token: String(token.access_token) }],
     };

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { validateVaultConfig } from './vault';
 
 /**
  * Server-only environment validation. NEVER import this from a client component
@@ -49,5 +50,6 @@ export function loadServerEnv(): ServerEnv {
   }
   if (isProd() && parsed.data.SESSION_COOKIE_SECURE !== 'true')
     throw new Error('Invalid server environment — SESSION_COOKIE_SECURE must be "true" in production');
+  validateVaultConfig(); // CV-03: fail closed on malformed ENCRYPTION_KEYS_PREVIOUS at startup
   return parsed.data;
 }

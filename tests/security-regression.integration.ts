@@ -7,8 +7,8 @@ import assert from 'node:assert/strict';
 import { randomUUID as uuid } from 'node:crypto';
 import { pool, q } from '../lib/server/db';
 import { sha256 } from '../lib/server/security';
-import { seal, open, type CredentialContext } from '../lib/server/vault';
-import { startAuthorization, consumeTransaction } from '../lib/server/oauth';
+import { seal, open, validateVaultConfig, type CredentialContext } from '../lib/server/vault';
+import { startAuthorization, consumeTransaction, checkRequiredScopes } from '../lib/server/oauth';
 import { assertPublishingEnabled, publishingEnabled } from '../lib/server/env';
 import { isAllowedOrigin, sessionUser } from '../lib/server/authz';
 
@@ -19,7 +19,9 @@ import { isAllowedOrigin, sessionUser } from '../lib/server/authz';
  */
 
 const RUN = !!process.env.DATABASE_URL;
-const WS = uuid(), USER = uuid(), SESSION_TOK = 'sec-test-session-' + uuid().replace(/-/g, '').slice(0, 32);
+const WS = uuid(), USER = uuid();
+// sessionUser() requires a 64-char hex token; two concatenated UUIDs (each 32 hex chars) is simplest.
+const SESSION_TOK = uuid().replace(/-/g, '') + uuid().replace(/-/g, '');
 
 before(async () => {
   if (!RUN) return;
@@ -79,6 +81,101 @@ test('CSRF same-origin: missing/wrong Origin rejected (pure)', () => {
   assert.equal(isAllowedOrigin('http://localhost:3001', APP), false, 'wrong port must be rejected');
 });
 
+// ── CV-03: validateVaultConfig startup validation ──────────────────────────────
+
+test('CV-03: absent ENCRYPTION_KEYS_PREVIOUS is valid (pure)', () => {
+  const saved = process.env.ENCRYPTION_KEYS_PREVIOUS;
+  try {
+    delete process.env.ENCRYPTION_KEYS_PREVIOUS;
+    assert.doesNotThrow(() => validateVaultConfig());
+  } finally {
+    if (saved === undefined) delete process.env.ENCRYPTION_KEYS_PREVIOUS;
+    else process.env.ENCRYPTION_KEYS_PREVIOUS = saved;
+  }
+});
+
+test('CV-03: valid previous keys accepted (pure)', () => {
+  const saved = process.env.ENCRYPTION_KEYS_PREVIOUS;
+  try {
+    process.env.ENCRYPTION_KEYS_PREVIOUS = JSON.stringify({ k0: 'bb'.repeat(32) });
+    assert.doesNotThrow(() => validateVaultConfig());
+  } finally {
+    if (saved === undefined) delete process.env.ENCRYPTION_KEYS_PREVIOUS;
+    else process.env.ENCRYPTION_KEYS_PREVIOUS = saved;
+  }
+});
+
+test('CV-03: malformed JSON rejects at startup (pure)', () => {
+  const saved = process.env.ENCRYPTION_KEYS_PREVIOUS;
+  try {
+    process.env.ENCRYPTION_KEYS_PREVIOUS = 'not-json{';
+    assert.throws(() => validateVaultConfig(), /must be valid JSON/);
+  } finally {
+    if (saved === undefined) delete process.env.ENCRYPTION_KEYS_PREVIOUS;
+    else process.env.ENCRYPTION_KEYS_PREVIOUS = saved;
+  }
+});
+
+test('CV-03: array JSON rejects (pure)', () => {
+  const saved = process.env.ENCRYPTION_KEYS_PREVIOUS;
+  try {
+    process.env.ENCRYPTION_KEYS_PREVIOUS = JSON.stringify(['notanobject']); // valid JSON but an array
+    assert.throws(() => validateVaultConfig(), /must be a JSON object/);
+  } finally {
+    if (saved === undefined) delete process.env.ENCRYPTION_KEYS_PREVIOUS;
+    else process.env.ENCRYPTION_KEYS_PREVIOUS = saved;
+  }
+});
+
+test('CV-03: bad hex key (too short) rejects (pure)', () => {
+  const saved = process.env.ENCRYPTION_KEYS_PREVIOUS;
+  try {
+    process.env.ENCRYPTION_KEYS_PREVIOUS = JSON.stringify({ k0: 'deadbeef' }); // only 4 bytes
+    assert.throws(() => validateVaultConfig(), /must be 32 bytes/);
+  } finally {
+    if (saved === undefined) delete process.env.ENCRYPTION_KEYS_PREVIOUS;
+    else process.env.ENCRYPTION_KEYS_PREVIOUS = saved;
+  }
+});
+
+test('CV-03: active kid collision rejects (pure)', () => {
+  const saved = process.env.ENCRYPTION_KEYS_PREVIOUS;
+  const activeKid = process.env.ENCRYPTION_KEY_ID || 'k1';
+  try {
+    process.env.ENCRYPTION_KEYS_PREVIOUS = JSON.stringify({ [activeKid]: 'cc'.repeat(32) });
+    assert.throws(() => validateVaultConfig(), /conflicts with the active/);
+  } finally {
+    if (saved === undefined) delete process.env.ENCRYPTION_KEYS_PREVIOUS;
+    else process.env.ENCRYPTION_KEYS_PREVIOUS = saved;
+  }
+});
+
+// ── Provider scope verification ────────────────────────────────────────────────
+
+test('scope check: full required set present returns no missing (pure)', () => {
+  const missing = checkRequiredScopes(['openid', 'profile', 'w_member_social'], ['openid', 'profile', 'w_member_social', 'email']);
+  assert.equal(missing.length, 0);
+});
+
+test('scope check: missing required scope is detected (pure)', () => {
+  const missing = checkRequiredScopes(['openid', 'profile', 'w_member_social'], ['openid', 'profile']);
+  assert.deepEqual(missing, ['w_member_social']);
+});
+
+test('scope check: empty granted set returns all required as missing (pure)', () => {
+  const missing = checkRequiredScopes(['openid', 'profile'], []);
+  assert.deepEqual(missing, ['openid', 'profile']);
+});
+
+// ── Vault envelope integrity ────────────────────────────────────────────────────
+
+test('vault: malformed envelope format is rejected (pure)', () => {
+  const ctx: CredentialContext = { workspaceId: 'ws', provider: 'facebook', category: 'account_token', credentialId: 'c1' };
+  assert.throws(() => open('v2:only-two-parts', ctx), /Not a v2 credential envelope/);
+  assert.throws(() => open('v3:kid:iv:tag:ct', ctx), /Not a v2 credential envelope/);
+  assert.throws(() => open('', ctx));
+});
+
 // ── Integration tests (require DATABASE_URL) ─────────────────────────────────
 
 test('revoked session is rejected after logout', { skip: !RUN }, async () => {
@@ -96,29 +193,28 @@ test('revoked session is rejected after logout', { skip: !RUN }, async () => {
 });
 
 test('OAuth replay: consumed transaction cannot be reused', { skip: !RUN }, async () => {
-  // Set up a Meta authorization (facebook is AVAILABLE + configured via test env vars)
   process.env.META_CLIENT_ID ||= 'meta-test';
   process.env.META_CLIENT_SECRET ||= 'meta-sec';
   process.env.META_FACEBOOK_CONFIG_ID ||= 'cfg-fb-test';
 
-  const r = await startAuthorization({ workspaceId: WS, userId: USER, sessionToken: SESSION_TOK + '-oauth', providerId: 'facebook' });
-  assert.ok('url' in r, `startAuthorization failed: ${JSON.stringify(r)}`);
-  const url = new URL((r as { url: string }).url);
-  const state = url.searchParams.get('state')!;
-  assert.ok(state, 'state must be present in authorization URL');
-
-  // Create a fresh session for the OAuth test to avoid dependency on the revoked one
-  const oauthSession = 'oauth-sess-' + uuid().replace(/-/g, '');
+  // Session must exist in DB first — consumeTransaction enforces session_hash binding.
+  const oauthSession = uuid().replace(/-/g, '') + uuid().replace(/-/g, '');
   await q(`INSERT INTO sessions(user_id,token_hash,expires_at,absolute_expires_at)
            VALUES($1,$2,now()+'7 days'::interval,now()+'30 days'::interval)`,
     [USER, sha256(oauthSession)]);
 
-  // First consume — must succeed
+  // Start authorization with the registered session so the transaction's session_hash matches.
+  const r = await startAuthorization({ workspaceId: WS, userId: USER, sessionToken: oauthSession, providerId: 'facebook' });
+  assert.ok('url' in r, `startAuthorization failed: ${JSON.stringify(r)}`);
+  const state = new URL((r as { url: string }).url).searchParams.get('state')!;
+  assert.ok(state, 'state must be present in authorization URL');
+
+  // First consume — must succeed (pending → consumed).
   const tx1 = await consumeTransaction({ state, userId: USER, sessionToken: oauthSession });
   assert.ok(tx1, 'first consume must succeed');
   assert.equal(tx1!.provider, 'facebook');
 
-  // Replay — must fail (pending→consumed; no pending row remains)
+  // Replay — must fail (no pending row remains).
   const tx2 = await consumeTransaction({ state, userId: USER, sessionToken: oauthSession });
   assert.equal(tx2, null, 'replay of consumed state must return null');
 });

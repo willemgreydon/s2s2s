@@ -1,6 +1,6 @@
 # Production readiness — hard gates before going public
 
-**Last assessed:** M06.05.1 — 2026-12-06. See `docs/security/` for detailed evidence.
+**Last assessed:** M06.05.2 — 2026-12-06. See `docs/security/` for detailed evidence.
 
 **Current deployment:** `s2s2s.mitterbergerlab.at` — private production, owner-controlled, no public registration, no live provider credentials.
 
@@ -14,10 +14,10 @@
 |------|--------|---------|
 | Hardened session lifecycle, MFA extension points, role-based workspace authorization | ✅ VERIFIED | `SECURITY.md`, `THREAT-MODEL.md` T1–T15; tested `isolation.integration.ts`, `authz.test.ts` |
 | Login throttling (5/15min, DB-backed), CSRF same-origin check, security headers/CSP (enforced, not report-only) | ✅ VERIFIED | `SECURITY.md §Request integrity`, `§Security headers`; `auth-messages.test.ts` |
-| Threat model, secret scanning, dependency/SCA audit | ✅ PASSED (this release) | `THREAT-MODEL.md` v2 (Phases 02–06, 51 threats); `DEPENDENCY-AUDIT.md`; 0 vulns post-fix |
+| Threat model, secret scanning, dependency/SCA audit | ✅ PASSED (M06.05.2) | `THREAT-MODEL.md` v2 (51 threats); `DEPENDENCY-AUDIT.md`; 0 vulns; gitleaks blocking in CI; SBOM generated per CI run |
 | Penetration test | ❌ NOT EXECUTED | Required before public launch; automated tests do not substitute |
 | Encryption key versioning and rotation | ✅ VERIFIED | `CREDENTIAL-VAULT-ASSESSMENT.md`; `vault.test.ts` (7 tests); `rotate-keys.ts` integration |
-| Platform permission/scope validation at connect | ⚠️ PARTIAL | LinkedIn scopes verified; Meta granted scopes carry-forward (Phase 07); publishing disabled |
+| Platform permission/scope validation at connect | ⚠️ PARTIAL | LinkedIn: required scopes enforced at connect time (M06.05.2 — `checkRequiredScopes`). Meta granted scopes: carry-forward (Phase 07, BISU token has no scope list in response); publishing disabled |
 | Multi-tenant isolation with negative tests | ✅ VERIFIED | `isolation.integration.ts`, `media-authz.integration.ts`; composite FK constraints |
 | MFA | ❌ NOT IMPLEMENTED | Documented blocker — required before public launch; accepted for current private phase |
 | GDPR data inventory, DPA, deletion/export | ❌ NOT STARTED | Required before public launch |
@@ -81,7 +81,7 @@
 | Worker heartbeat/lease, crash detection, reconciliation | ✅ VERIFIED | `PUBLISHING-ENGINE.md`; `publishing.integration.ts` 14 failure-injection tests |
 | Provider rate-limit and token refresh | ✅ PARTIAL | Refresh engine + CAS fence; per-provider rate-limit handler is Phase 07 |
 | Provider sandbox test publish | ❌ NOT EXECUTED | Gate C required first |
-| Integration + E2E test suite | ✅ 107 integration + 2 Playwright e2e | `STATE.md` |
+| Integration + E2E test suite | ✅ 125 integration + 2 Playwright e2e (M06.05.2) | `STATE.md`; +16 security regression tests |
 | DB migration tool, worker supervision, trace IDs | ✅ Partial | Migration in CI; worker boots fail-closed; trace IDs via `correlation_id`; supervision is Vercel platform |
 | Dead-letter dashboard, retry policy | ✅ PARTIAL | `needs_reconcile` state; operator runbook; no UI dashboard yet |
 | Cancel scheduled publication from UI | ✅ VERIFIED | `cancelPublication` + `/api/publications/cancel` |

@@ -9,38 +9,45 @@
 
 ## Executive Summary
 
-GET /login returned HTTP 500 after 5.1 s due to `channel_binding=require` in the Neon pooler
-`DATABASE_URL`. Neon's pooler (PgBouncer) does not support SCRAM-SHA-256-PLUS; the TLS handshake
-stalled for the full `connectionTimeoutMillis: 5000` then terminated. Local dev runtime has been
-restored against a local PostgreSQL 16 instance. Auth resilience, environment documentation, and
-Apple Touch Icon have been addressed.
+GET /login returned HTTP 500 after 5.1 s. The Neon compute was hibernated (free-tier suspend after
+inactivity); the 5 s `connectionTimeoutMillis` was too short for a cold start. Local dev runtime has
+been restored against a local PostgreSQL 16 instance. Auth resilience, environment documentation,
+and Apple Touch Icon have been addressed.
 
 ---
 
-## Confirmed Root Cause
+## Root Cause (corrected — M06.04.1 analysis 2026-12-06)
 
-**`channel_binding=require` in Neon pooler connection string is incompatible with PgBouncer.**
+**Neon compute hibernation exceeded the 5-second connection timeout.**
 
-The Neon dashboard generates connection strings with `?sslmode=verify-full&channel_binding=require`
-for direct (non-pooled) connections. These parameters were copied to `.env.local`'s `DATABASE_URL`,
-which pointed at the `-pooler` (PgBouncer) endpoint. PgBouncer does not support
-SCRAM-SHA-256-PLUS, so channel binding negotiation stalls. After 5000 ms the pool's
-`connectionTimeoutMillis` fires, throwing "Connection terminated due to connection timeout".
+Free-tier Neon computes suspend after a period of inactivity. Cold-start latency is 5–10 s. The
+pool's `connectionTimeoutMillis: 5000` fired before the compute woke, throwing "Connection
+terminated due to connection timeout".
+
+The initial M06.04 incident report attributed the failure to `channel_binding=require` being
+incompatible with PgBouncer/SCRAM-SHA-256-PLUS. This is **incorrect**. Driver-source analysis
+(M06.04.1) confirmed:
+
+- `pg` v8.23.1 activates SCRAM-SHA-256-PLUS only when `enableChannelBinding: true` is explicitly
+  set in the client config — **not** from the `channel_binding` URL parameter.
+- `pg-connection-string` v2.14.1 does not map `channel_binding` to `enableChannelBinding`.
+- `pg`'s `getStartupConf()` only sends `user`, `database`, and `application_name` to the server;
+  `channel_binding` is not forwarded as a PostgreSQL startup parameter.
+- The parameter is a libpq convention that the Node.js `pg` driver silently ignores.
 
 Evidence:
-- TCP port 5432 on the Neon endpoint: **reachable** (confirmed with `echo >/dev/tcp`)
+- TCP port on the Neon endpoint: **reachable** (confirmed with `echo >/dev/tcp`)
 - DNS resolved correctly: `ep-*.c-10.eu-central-1.aws.neon.tech` → valid address
-- No local PostgreSQL running on 5432, 5434, or 55406 at incident time
-- Latency matches exactly `connectionTimeoutMillis: 5000` → stall, not network timeout
+- No local PostgreSQL running at incident time
+- Latency matches exactly `connectionTimeoutMillis: 5000` → timeout on cold start, not immediate
 
 ---
 
 ## Contributing Factors
 
-1. **`sslmode=verify-full`** — stricter than documented (`?sslmode=require`); may also fail cert chain verification
-2. **`connectionTimeoutMillis: 5000`** — too tight for Neon cold-start (compute waking after inactivity); increased to 10 s
-3. **Login page had no DB error boundary** — an uncaught error in a Next.js Server Component renders as HTTP 500
-4. **Login API route returned 500 on DB errors** — should be 503 to allow correct client-side messaging
+1. **`connectionTimeoutMillis: 5000`** — too short for Neon cold-start (5–10 s to wake); increased to 10 s
+2. **Login page had no DB error boundary** — an uncaught error in a Next.js Server Component renders as HTTP 500
+3. **Login API route returned 500 on DB errors** — should be 503 to allow correct client-side messaging
 
 ---
 

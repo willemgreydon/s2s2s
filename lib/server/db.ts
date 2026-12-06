@@ -13,6 +13,10 @@ if (process.env.NODE_ENV !== 'production') globalForPool.s2s2sPool = pool;
  * Returns true for infrastructure-level connectivity failures: unreachable host,
  * TCP refused, TLS error, or pool acquisition timeout. Safe to surface as 503.
  * Returns false for query errors (syntax, constraint, auth) — those are bugs.
+ *
+ * Note: pg v8.x ignores `channel_binding` from the connection URL (pg-connection-string
+ * does not translate it to enableChannelBinding). The channel_binding match below is
+ * defensive coverage for environments where enableChannelBinding is explicitly set.
  */
 export function isDbConnectError(e: unknown): boolean {
   if (!(e instanceof Error)) return false;

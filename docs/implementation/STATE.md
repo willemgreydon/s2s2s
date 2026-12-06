@@ -2,15 +2,15 @@
 
 > Read this + `MASTER-PLAN.md` before making changes. Keep confirmed facts separate from assumptions.
 
-- **Current phase:** 06 — Media Infrastructure (**engineering-complete** 2026-11-28; environmental release gates carried forward, see `PHASE-06-REPORT.md` §F) + **M06.05.2.2 regression closure complete** (`security-m06.05.2.1` — PR pending, READY_FOR_OPERATOR_MERGE)
-- **Last completed phase:** 06 — Media Infrastructure
-- **Working branch:** `security-m06.05.2.1` (PR open — owner merge authorized); **main** = `f915871` (PR #4 merged 2026-12-06)
+- **Current phase:** 06 — Media Infrastructure (**engineering-complete** 2026-11-28; environmental release gates carried forward) + **M06.05.2.3 deployment complete** (security-m06.05.2.1 merged via PR #5; production promoted 2026-12-06)
+- **Last completed phase:** 06 — Media Infrastructure (security closure M06.05.2.3)
+- **Working branch:** `main` (all security branches merged); **main** = `b510f6e` (PR #5 merged 2026-12-06T17:09Z)
 - **Date:** 2026-12-06
-- **Production:** LIVE — `dpl_2h872ccGyxXwCmyJt5G1bJy7qb8F`, SHA `f915871` (PR #4 merged to main; Vercel auto-deployed), at `s2s2s.mitterbergerlab.at`
-- **Rollback:** `dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD` (`cf47ed1c`) — `vercel rollback dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD --scope willemgreydons-projects`
-- **Next task:** Owner merges security-m06.05.2.1 PR. After merge + production deployment: **Phase 07 — Facebook Pages Production Integration**. Owner gates before first live provider connection documented in `PROVIDER-ACTIVATION-RUNBOOKS.md`. See `docs/security/REMEDIATION-REPORT-M06.05.2.1.md` §08–09 for M06.05.2.2 final evidence.
+- **Production:** LIVE — `dpl_FtZDPoPUPL4LtbSeHtpuQvRwZfHK`, SHA `b510f6e` (PR #5 merged; Vercel promote from staged `dpl_6CxxEnRtB7Dsu1EBQm68ekxHYYXy`), at `s2s2s.mitterbergerlab.at`. RC `38a6631` verified unchanged at PR #5 head before merge.
+- **Rollback:** `dpl_3tJrpv8ywJhTrV7YxZuDYQesArsy` (`03799f6f`) — `vercel promote dpl_3tJrpv8ywJhTrV7YxZuDYQesArsy --scope willemgreydons-projects`
+- **Next task:** **Phase 07 — Facebook Pages Production Integration**. Owner gates before first live provider connection documented in `PROVIDER-ACTIVATION-RUNBOOKS.md`. Gate A (public launch) BLOCKED. Gate B (live provider credential storage) BLOCKED. Gate C (automated live publishing) BLOCKED. Gate D = non-blocking improvements.
 - **Parallel UI track:** branch `experience-upgrade` MERGED into `main` via PR #3 (2026-12-06T13:46:08Z).
-- **Security track:** `security-m06.05.1` MERGED into `main` via PR #4 (2026-12-06T15:33:03Z). M06.05.2.2 regression closure complete on `security-m06.05.2.1` — 54/54 E2E, 0 integration failures, full green.
+- **Security track:** `security-m06.05.1` MERGED via PR #4 (2026-12-06T15:33:03Z); `security-m06.05.2.1` MERGED via PR #5 (2026-12-06T17:09Z). M06.05.2.3 deployment verified: health OK, auth boundaries enforced, canonical aliases confirmed.
 
 ## Phase 06 progress (Media Infrastructure)
 Disposable Postgres for all DB verification: cluster on **:55406** (NOT the stale `.env.local` :55432), DBs `s2s2s_fresh` (0001–0006) and `s2s2s_upg` (0005-DB + 0006). Docker daemon still down → S3 real-endpoint verification remains an explicit release gate (env-gated suite retained). ffmpeg/ffprobe/sharp all present and exercised with real transforms.

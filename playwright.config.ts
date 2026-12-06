@@ -14,12 +14,18 @@ export default defineConfig({
   timeout: 60_000,
   reporter: [['list']],
   use: { baseURL: BASE_URL, trace: 'retain-on-failure' },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    { name: 'webkit', use: { ...devices['Desktop Safari'] } },
+  ],
+  // Production preview (build + start) into an isolated distDir, NOT `next dev`:
+  // Next 16's dev-server singleton refuses a second dev server for this project
+  // dir even on another port, and we must not kill a developer's running server.
   webServer: {
-    command: 'npm run dev',
+    command: 'npm run build && npm run start',
     env: { ...E2E_ENV, PORT: String(PORT) },
     url: BASE_URL,
     reuseExistingServer: false,
-    timeout: 180_000,
+    timeout: 300_000,
   },
 });

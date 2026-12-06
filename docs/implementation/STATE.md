@@ -4,10 +4,12 @@
 
 - **Current phase:** 06 — Media Infrastructure (**engineering-complete** 2026-11-28; environmental release gates carried forward, see `PHASE-06-REPORT.md` §F)
 - **Last completed phase:** 06 — Media Infrastructure
-- **Working branch:** `phase-06-media-infrastructure`
-- **Date:** 2026-11-28
-- **Next task:** **Phase 07 — Facebook Pages Production Integration** (handover below). Do not weaken the publishing fail-closed gate or the canonical media integrity path.
-- **Parallel UI track:** branch `experience-upgrade` carries an interface experience upgrade (presentational only — no server/API/DB/gate changes). Pass 1 shipped Overview/Flow/Pulse/Calendar/Review; typecheck 0, lint 0 errors (4 pre-existing warnings), build PASS (29 routes); test suites not re-run (run `npm run test:e2e` before merge). See `EXPERIENCE-UPGRADE.md`.
+- **Working branch:** `main` (experience-upgrade merged 2026-12-06)
+- **Date:** 2026-12-06
+- **Production:** LIVE — `dpl_2h872ccGyxXwCmyJt5G1bJy7qb8F`, SHA `03799f6f`, READY PROMOTED at `s2s2s.mitterbergerlab.at` (M06.04.2 — private production accepted, automated gates passed)
+- **Rollback:** `dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD` (`cf47ed1c`) — `vercel rollback dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD --scope willemgreydons-projects`
+- **Next task:** **Phase 07 — Facebook Pages Production Integration** (handover below). Do not weaken the publishing fail-closed gate or the canonical media integrity path. Owner-only acceptance gates (authenticated browser, PUBLISHING_ENABLED confirmation) remain open from M06.04.2 — see `RELEASE-REPORT-M06.04.2.md` §06.
+- **Parallel UI track:** branch `experience-upgrade` MERGED into `main` via PR #3 (2026-12-06T13:46:08Z).
 
 ## Phase 06 progress (Media Infrastructure)
 Disposable Postgres for all DB verification: cluster on **:55406** (NOT the stale `.env.local` :55432), DBs `s2s2s_fresh` (0001–0006) and `s2s2s_upg` (0005-DB + 0006). Docker daemon still down → S3 real-endpoint verification remains an explicit release gate (env-gated suite retained). ffmpeg/ffprobe/sharp all present and exercised with real transforms.

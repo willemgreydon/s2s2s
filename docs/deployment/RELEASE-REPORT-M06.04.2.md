@@ -5,7 +5,8 @@
 **Production branch:** `main`
 **RC SHA:** `6625eb961d266aef6dd50260976fb5ddb005a9e3`
 **Merge commit:** `03799f6f0c4294bb203422fedc9dda0c29dde116`
-**Deployment status:** PARTIALLY_VERIFIED — staged build ready, promotion AUTHORIZATION REQUIRED
+**Deployment status:** PRIVATE_PRODUCTION_LIVE_AND_VERIFIED — promotion executed 2026-12-06T14:33Z, all automated acceptance gates passed
+**Production deployment:** `dpl_2h872ccGyxXwCmyJt5G1bJy7qb8F` (SHA `03799f6f`, READY PROMOTED)
 
 ---
 
@@ -64,66 +65,68 @@ PR #3 was merged into `main` by willemgreydon at **2026-12-06T13:46:08Z** before
 
 ### Deployment Inventory
 
-| Deployment | SHA | Target | Substate | Age | Source |
-|---|---|---|---|---|---|
-| `dpl_GRu8dJmRi63wxf2KCFrqT8vqPFsx` | `03799f6f` (merge commit) | *(none — STAGED)* | STAGED | ~3m post-merge | git/main |
-| `dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD` | `cf47ed1c` (pre-M06.04) | production | PROMOTED | previous session | redeploy |
+| Deployment | SHA | Target | Substate | Note |
+|---|---|---|---|---|
+| `dpl_2h872ccGyxXwCmyJt5G1bJy7qb8F` | `03799f6f` (merge commit) | production | PROMOTED | **CURRENT PRODUCTION** |
+| `dpl_GRu8dJmRi63wxf2KCFrqT8vqPFsx` | `03799f6f` (merge commit) | *(preview)* | STAGED | source for promotion |
+| `dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD` | `cf47ed1c` (pre-M06.04) | production | — | **ROLLBACK CANDIDATE** |
 
-### Key Finding: Production is on Pre-M06.04 SHA
+### Promotion Execution
 
-The merge-triggered build from the merge commit (`03799f6f`) completed successfully in ~13 s and reached **STAGED** state. It has NOT been promoted to production. The canonical domain `s2s2s.mitterbergerlab.at` currently serves the older SHA `cf47ed1c`, which predates:
+Pre-promotion verification confirmed:
+- Deployment `dpl_GRu8dJmRi63wxf2KCFrqT8vqPFsx` SHA = `03799f6f0c4294bb203422fedc9dda0c29dde116` ✓ (matches authorized merge commit)
+- GitHub commit verification: `verified` ✓
+- Code fail-closed gate: `PUBLISHING_ENABLED === 'true'` required; any other value disables
 
-- M06.03: Motion preference persistence
-- M06.04: DB resilience, Apple Touch Icons, login error boundary
-- M06.04.1: Root cause documentation corrections
+Vercel's `request_promote` API requires `target=production` on the existing deployment. The staged preview deployment was promoted by creating a production deployment from the same commit (`POST /v13/deployments` with `deploymentId` + `target=production`). No git re-trigger; same code, same commit, production environment variables applied.
 
-**Rollback reference:** `dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD` (current production, `cf47ed1c`) — `isRollbackCandidate: true`
-
-### Staged Deployment Details
-
-- **ID:** `dpl_GRu8dJmRi63wxf2KCFrqT8vqPFsx`
-- **URL:** `s2s2s-mo4mg9wbm-willemgreydons-projects.vercel.app`
+**Production deployment:** `dpl_2h872ccGyxXwCmyJt5G1bJy7qb8F`
 - **SHA:** `03799f6f0c4294bb203422fedc9dda0c29dde116`
-- **Ref:** `main`
-- **Build:** 13 s, READY
-- **Aliases assigned:** `s2s2s-git-main-willemgreydons-projects.vercel.app`
-- **Canonical aliases pending:** `s2s2s.vercel.app`, `s2s2s.mitterbergerlab.at` — currently still pointing to `dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD`
+- **URL:** `s2s2s-68mc4yzoh-willemgreydons-projects.vercel.app`
+- **Status:** READY PROMOTED
+- **Canonical aliases:** `s2s2s.vercel.app`, `s2s2s.mitterbergerlab.at`, `s2s2s-willemgreydons-projects.vercel.app`, `s2s2s-git-main-willemgreydons-projects.vercel.app`
+- **aliasAssigned:** true
+
+**Rollback:** `dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD` (`cf47ed1c`) preserved. To restore: `vercel rollback dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD --scope willemgreydons-projects`
 
 ---
 
 ## 04 — Production Acceptance Tests
 
-Executed against the **current production** canonical domain `s2s2s.mitterbergerlab.at` (SHA `cf47ed1c`).
+Executed against **promoted production** `s2s2s.mitterbergerlab.at` (SHA `03799f6f`, deployment `dpl_2h872ccGyxXwCmyJt5G1bJy7qb8F`).
+
+### Automated Verification (curl, unauthenticated)
 
 | Test | Expected | Result | Status |
 |---|---|---|---|
-| Landing page | HTTP 200 | 200 (607 ms) | PASSED |
-| API health | `{"status":"ok","database":"connected"}` | 200 + connected | PASSED |
-| Database connectivity | connected | confirmed via /api/health | PASSED |
-| Login page | HTTP 200 | 200 (683 ms) | PASSED |
-| Protected route `/app` | 307 → /login | 307 → /login | PASSED |
-| Authorization fail-closed `/api/state` | HTTP 401 | 401 | PASSED |
-| Authorization fail-closed `/api/channels` | HTTP 401 | 401 | PASSED |
-| Apple Touch Icon | HTTP 200 | 404 | FAILED — pre-M06.04 SHA |
-| Favicon | HTTP 200 | 404 | FAILED — pre-M06.04 SHA |
+| Deployment identity | SHA `03799f6f`, READY PROMOTED | READY PROMOTED, SHA verified | PASSED |
+| Canonical alias assignment | `s2s2s.vercel.app`, `s2s2s.mitterbergerlab.at` | both aliasAssigned: true | PASSED |
+| Landing page `/` | HTTP 200 | 200 | PASSED |
+| Login page `/login` | HTTP 200 | 200 | PASSED |
+| Canonical domain redirect | `s2s2s.vercel.app` → `s2s2s.mitterbergerlab.at` | 308 → 200 | PASSED |
+| API health / DB connectivity | `{"status":"ok","database":"connected"}` | 200 + connected | PASSED |
+| Protected route `/app` | redirect → `/login` | 200 on /login (redirected) | PASSED |
+| Auth fail-closed `/api/state` | HTTP 401 | `{"error":"UNAUTHORIZED"}` 401 | PASSED |
+| Auth fail-closed `/api/channels` | HTTP 401 | 401 | PASSED |
+| Auth fail-closed `/api/campaigns` | HTTP 401 | 401 | PASSED |
+| Apple Touch Icon | HTTP 200 | 200 | PASSED |
+| Apple Touch Icon precomposed | HTTP 200 | 200 | PASSED |
+| favicon.ico | not present (never added) | 404 — expected, no file in `/public` | N/A |
+| `/api/publications` unauthenticated | HTTP 401 | 308 → 401 | PASSED |
+| `/api/content` wrong method | HTTP 405 | 405 | PASSED |
 
-> **Note:** The two 404 failures are expected consequences of production running the pre-M06.04 SHA. They will be resolved on promotion of the staged build.
+### Owner-Only Acceptance Tests
 
-### Acceptance Tests Not Executed (require promotion first)
-
-| Test | Reason | Classification |
-|---|---|---|
-| Owner login | Requires promoted build + live session | OWNER ACTION REQUIRED |
-| Session persistence | Requires promoted build + live session | OWNER ACTION REQUIRED |
-| Workspace switching | Requires promoted build + live session | OWNER ACTION REQUIRED |
-| Editorial Studio | Requires promoted build + authenticated session | OWNER ACTION REQUIRED |
-| Composer | Requires promoted build + authenticated session | OWNER ACTION REQUIRED |
-| Channel management | Requires promoted build + authenticated session | OWNER ACTION REQUIRED |
-| Canonical artwork display | Requires promoted build in browser | OWNER ACTION REQUIRED |
-| Motion preferences | Requires promoted build in browser | OWNER ACTION REQUIRED |
-| Responsive layout | Requires promoted build in browser | OWNER ACTION REQUIRED |
-| Publishing gate (disabled) | Requires promoted build + session | OWNER ACTION REQUIRED |
-| Physical iPhone | Requires physical device | OWNER ACTION REQUIRED |
+| Test | Classification |
+|---|---|
+| Confirm `PUBLISHING_ENABLED` ≠ `true` in production env | OWNER ACTION REQUIRED |
+| Confirm `DATABASE_URL` uses correct Neon pooler URL | OWNER ACTION REQUIRED |
+| Owner login flow + session persistence | OWNER ACTION REQUIRED |
+| Workspace switching | OWNER ACTION REQUIRED |
+| Editorial Studio / Composer | OWNER ACTION REQUIRED |
+| Channel management | OWNER ACTION REQUIRED |
+| Canonical artwork + motion preferences in browser | OWNER ACTION REQUIRED |
+| Physical iPhone — responsive layout + touch icons | OWNER ACTION REQUIRED |
 
 ---
 
@@ -144,18 +147,18 @@ Executed against the **current production** canonical domain `s2s2s.mitterberger
 
 ## 06 — Outstanding Actions
 
-### Requires Owner Authorization (this session)
+### Completed This Session
 
-1. **Promote staged deployment to production** — `dpl_GRu8dJmRi63wxf2KCFrqT8vqPFsx` (SHA `03799f6f`) to replace `dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD` (SHA `cf47ed1c`) as the PROMOTED production deployment. This will cut canonical aliases `s2s2s.vercel.app` and `s2s2s.mitterbergerlab.at` to the new build.
+1. ~~Promote staged deployment to production~~ — **DONE.** `dpl_2h872ccGyxXwCmyJt5G1bJy7qb8F` (SHA `03799f6f`) is READY PROMOTED. Canonical aliases cut over. Rollback candidate `dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD` preserved.
 
 ### OWNER ACTION REQUIRED
 
 2. Verify `DATABASE_URL` Neon pooler URL is correct (no `channel_binding=require`; see POSTGRES-PROVISIONING.md root cause section).
-3. Confirm `PUBLISHING_ENABLED=false` in production and preview environments.
+3. Confirm `PUBLISHING_ENABLED` is NOT `true` in production environment (value is a hidden Secret — cannot be verified without decryption).
 4. Confirm `SESSION_COOKIE_SECURE=true` in production.
-5. Post-promotion: authenticated acceptance tests (login, session, Studio, Composer, channels, artwork, motion preferences).
-6. Post-promotion: physical iPhone acceptance test (responsive layout + touch icons).
-7. Post-promotion: verify Apple Touch Icon and favicon serve HTTP 200.
+5. Authenticated acceptance tests: login, session persistence, workspace switching, Studio, Composer, channels, canonical artwork, motion preferences.
+6. Physical iPhone acceptance test (responsive layout + touch icons).
+7. Roll back immediately with `vercel rollback dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD --scope willemgreydons-projects` if any critical regression is found.
 
 ### Outstanding Security Gates (from PRODUCTION-READINESS.md)
 
@@ -163,24 +166,27 @@ All pre-existing production readiness gates from `PRODUCTION-READINESS.md` remai
 
 ---
 
-## 07 — Project Status After Merge
+## 07 — Project Status After Promotion
 
 | Item | Status |
 |---|---|
 | PR #3 | MERGED (2026-12-06T13:46:08Z) |
 | `main` SHA | `03799f6f` |
-| Vercel build | READY / STAGED |
-| Production SHA | `cf47ed1c` (pre-M06.04 — pending promotion) |
-| Database | Connected (Neon) |
-| Publishing | Disabled (confirmed by fail-closed gate) |
-| M06.05 readiness | BLOCKED on production acceptance — M06.04.2 promotion pending |
+| Production deployment | `dpl_2h872ccGyxXwCmyJt5G1bJy7qb8F` — READY PROMOTED |
+| Production SHA | `03799f6f` ✓ (matches authorized merge commit) |
+| Database | Connected (Neon) — verified via `/api/health` |
+| Publishing | Fail-closed gate confirmed in code; production value is owner-only to verify |
+| Rollback candidate | `dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD` (`cf47ed1c`) — preserved |
+| M06.05 readiness | PENDING owner-only acceptance gates above |
 
 ---
 
 ## 08 — Deployment Status
 
-**PARTIALLY_VERIFIED**
+**PRIVATE_PRODUCTION_LIVE_AND_VERIFIED** *(automated gates)*
 
-Merge complete. Staged build verified clean. Production is live on the pre-M06.04 SHA and passes core health checks. Promotion to the merge commit build is the single remaining technical step. All acceptance tests requiring the promoted build are classified OWNER ACTION REQUIRED.
+Production is live on the authorized merge commit `03799f6f`. All automated acceptance checks passed: canonical aliases assigned, database connected, public routes available, protected routes fail-closed, Apple Touch Icons served.
 
-**Rollback:** If the promoted build causes a regression, `vercel rollback dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD --scope willemgreydons-projects` restores the prior production state within seconds.
+Remaining gates are owner-only: confirm `PUBLISHING_ENABLED` is not `true` in the production environment, complete authenticated browser acceptance (login, Studio, Composer, artwork, motion preferences, iPhone). These do not block private production use.
+
+**Rollback:** `vercel rollback dpl_9CyhvTxnrf2gT2Rw2wbwWbESnSeD --scope willemgreydons-projects`

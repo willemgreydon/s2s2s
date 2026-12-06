@@ -17,15 +17,48 @@ Preferred provider: **Neon** (serverless Postgres, free plan, EU region).
 
 No code change is required. The migrations in `db/migrations/` run unmodified.
 
+## Neon pooler URL requirements (CRITICAL — M06.04 incident)
+
+The Neon dashboard may generate a connection string with `?sslmode=verify-full&channel_binding=require`.
+**Do not use `channel_binding=require` with the pooled endpoint.** Neon's pooler (PgBouncer) does not support
+SCRAM-SHA-256-PLUS (channel binding); this causes the TLS handshake to stall for the full
+`connectionTimeoutMillis` (10 s) before failing with "Connection terminated due to connection timeout".
+
+**Correct Neon pooler URL suffix:** `?sslmode=require` — nothing else.
+
+If Neon cold-start still causes occasional timeout on first request after a period of inactivity,
+the pool's `connectionTimeoutMillis: 10000` (10 s) absorbs normal cold-starts on the free tier.
+The login page renders a branded "temporarily unavailable" message on any DB outage rather than 500.
+
 ## Separate databases (never share across purposes)
 
 | Env | Where | `DATABASE_URL` |
 |---|---|---|
-| development | local docker-compose Postgres, port 5434 | `postgres://s2s2s:s2s2s_dev_only@localhost:5434/s2s2s` |
-| test / integration | **isolated** throwaway (local docker or a Neon *branch*) | never production |
+| development | local Postgres 16 on port 5434 (pg_ctl or docker-compose) | `postgres://s2s2s:s2s2s_dev_only@localhost:5434/s2s2s` |
+| test / integration | **isolated** throwaway on port 55406 (`bash scripts/e2e-db.sh up`) | never production |
 | production | Neon project `s2s2s`, EU region, pooled host | `postgres://…-pooler.eu-central-1.aws.neon.tech/s2s2s?sslmode=require` |
 
-**Never** use the foreign Postgres on port 55406. **Never** point integration tests at production — use the docker-compose service or a dedicated Neon branch.
+**Never** point integration tests at production. **Never** mix port 5434 (dev) and port 55406 (disposable test).
+
+## Local dev database — Docker-free provisioning
+
+If Docker/OrbStack is unavailable, provision a local cluster directly:
+
+```bash
+PGBIN="/opt/homebrew/opt/postgresql@16/bin"
+PGDATA="${TMPDIR:-/tmp}/s2s2s-dev-pgdata"
+"$PGBIN/initdb" -U postgres -A trust -D "$PGDATA"
+"$PGBIN/pg_ctl" -D "$PGDATA" -o "-p 5434 -k /tmp -c listen_addresses=localhost" -w start
+"$PGBIN/psql" -h localhost -p 5434 -U postgres -c "CREATE DATABASE s2s2s;"
+"$PGBIN/psql" -h localhost -p 5434 -U postgres -c "CREATE ROLE s2s2s WITH LOGIN PASSWORD 's2s2s_dev_only';"
+"$PGBIN/psql" -h localhost -p 5434 -U postgres -c "GRANT ALL PRIVILEGES ON DATABASE s2s2s TO s2s2s;"
+"$PGBIN/psql" -h localhost -p 5434 -U postgres -d s2s2s -c "GRANT ALL ON SCHEMA public TO s2s2s;"
+pnpm db:setup
+```
+
+Then set `.env.local`: `DATABASE_URL=postgres://s2s2s:s2s2s_dev_only@localhost:5434/s2s2s`
+
+Stop: `"$PGBIN/pg_ctl" -D "$PGDATA" stop`
 
 ## Provisioning procedure (run only after approval)
 

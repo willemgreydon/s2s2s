@@ -4,10 +4,28 @@ const globalForPool = globalThis as unknown as { s2s2sPool?: pg.Pool };
 export const pool = globalForPool.s2s2sPool ?? new Pool({
   connectionString: process.env.DATABASE_URL,
   max: 8,
-  connectionTimeoutMillis: 5000,
+  connectionTimeoutMillis: 10000, // 10s — allows Neon cold-start (pooler wakes compute)
   idleTimeoutMillis: 30000
 });
 if (process.env.NODE_ENV !== 'production') globalForPool.s2s2sPool = pool;
+
+/**
+ * Returns true for infrastructure-level connectivity failures: unreachable host,
+ * TCP refused, TLS error, or pool acquisition timeout. Safe to surface as 503.
+ * Returns false for query errors (syntax, constraint, auth) — those are bugs.
+ */
+export function isDbConnectError(e: unknown): boolean {
+  if (!(e instanceof Error)) return false;
+  const m = e.message;
+  return m.includes('Connection terminated') ||
+    m.includes('connect ECONNREFUSED') ||
+    m.includes('ENOTFOUND') ||
+    m.includes('ETIMEDOUT') ||
+    m.includes('connection timeout') ||
+    m.includes('timeout expired') ||
+    m.includes('SSL') ||
+    m.includes('channel_binding');
+}
 export async function q<T extends pg.QueryResultRow = pg.QueryResultRow>(sql: string, params: unknown[] = []) {
   return pool.query<T>(sql, params);
 }

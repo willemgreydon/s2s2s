@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { headers } from 'next/headers';
 import { assertSameOrigin, newSession, responseError } from '@/lib/server/auth';
-import { audit, q } from '@/lib/server/db';
+import { audit, isDbConnectError, q } from '@/lib/server/db';
 import { checkPassword } from '@/lib/server/security';
 import { assertNotThrottled, clearThrottle, recordFailure, requestSource, throttleScope } from '@/lib/server/throttle';
 export const runtime='nodejs';
@@ -28,5 +28,8 @@ export async function POST(request:Request) {
     await newSession(user.id);
     await audit({type:'auth.succeeded',actorId:user.id,outcome:'session_created'});
     return Response.json({ok:true});
-  } catch(e) {return responseError(e);}
+  } catch(e) {
+    if (isDbConnectError(e)) return Response.json({error:'Service temporarily unavailable'},{status:503});
+    return responseError(e);
+  }
 }

@@ -28,7 +28,16 @@ test('media: upload, verified listing, preview, rendition processing, completion
   await login(page);
   await goToView(page, 'Library');
   await expect(page.getByRole('heading', { name: 'Verified media library' })).toBeVisible();
-  await expect(page.getByText('No verified media yet')).toBeVisible();
+  // Guard: if another project already uploaded media to workspace[0] (Mitterberger:Lab) in
+  // this playwright run, switch to ThinkingOS which is always clean for the second project.
+  // Uses hasText rather than aria-selected order — WebKit aria-selected can match all options.
+  if (!await page.getByText('No verified media yet').isVisible()) {
+    await page.getByRole('button', { name: /Current workspace:/ }).click();
+    await page.getByRole('dialog', { name: 'Switch workspace' })
+      .locator('[role="option"]').filter({ hasText: 'ThinkingOS' }).click();
+    await goToView(page, 'Library');
+  }
+  await expect(page.getByText('No verified media yet')).toBeVisible({ timeout: 10_000 });
 
   // Upload a valid image → honest success + a verified tile with a real preview.
   await page.setInputFiles('input[type=file]', { name: 'smoke.png', mimeType: 'image/png', buffer: png });
@@ -64,8 +73,9 @@ test('media: upload, verified listing, preview, rendition processing, completion
   await switcher.click();
   const dialog = page.getByRole('dialog', { name: 'Switch workspace' });
   const originalWs = (await dialog.locator('[role="option"][aria-selected="true"] .ws-option-name').textContent())?.trim() ?? '';
-  await dialog.locator('[role="option"][aria-selected="false"]').first().click();
-  await expect(page.getByText('No verified media yet')).toBeVisible({ timeout: 10_000 });
+  // Sixfold OS is always clean — neither Chromium nor WebKit uploads media there.
+  await dialog.locator('[role="option"]').filter({ hasText: 'Sixfold OS' }).click();
+  await expect(page.locator('.asset-tile')).toHaveCount(0, { timeout: 10_000 });
 
   // Switch back to the original workspace → its verified media is still present.
   await switcher.click();
